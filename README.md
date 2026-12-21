@@ -16,6 +16,8 @@ Run artifacts are saved under `runs/` and excluded from Git. The repository cont
 
 Run `npm run test:repair` to exercise the shared workflow with local fixtures. The tests cover reusing a discovery checkpoint and blocking a failed replay, a stale scan, and a failing quality gate.
 
+Run `npm test` for the full local suite. `npm run test:coverage` also writes `coverage/lcov.info` for the [Failure Path Repair SonarQube project](https://sonarcloud.io/project/overview?id=failure-path-repair-nightshift_failure-path-repair). With the project token set in `SONAR_TOKEN`, run `npm exec --yes --package=@sonar/scan -- sonar -Dsonar.qualitygate.wait=true` from the repository root to analyze the project. The VNC example uses its own separate SonarQube project.
+
 ## Verified VNC case
 
 The public [Vernacular VNC](https://github.com/shinyhut/vernacular-vnc) library has a `java:S2142` finding in `ClientEventHandler.stop()`: an interrupted `join()` clears the caller's interrupt flag, and the catch block fails to restore it. The upstream commit is `50a812c00aaab6f91923b93b0c6802206d5023f2`. Use JDK 17 for this repo's Groovy 3 tests.
