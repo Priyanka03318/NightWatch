@@ -1,16 +1,18 @@
 # NightWatch
 
-NightWatch is an overnight developer agent that finds a real failure-handling issue, produces a guarded repair, replays a regression test, and verifies the exact tested commit in SonarQube Cloud. Omega runs the steps and saves the evidence. Tirion proposes the code change. A candidate is accepted only after the test suite and Sonar quality gate pass.
+NightWatch repairs failure-handling bugs overnight and leaves the evidence for review in the morning. Omega coordinates the work, Tirion proposes a patch, and SonarQube checks the exact commit that passed the tests.
+
+In the verified Vernacular VNC case, the original shutdown code lost the caller's interrupt flag. NightWatch proposed a fix, all **86 tests passed**, and SonarQube cleared the finding on the tested commit.
 
 ## Project structure
 
-- `src/baseline.ts` is a reusable Omega runner for a test command on a pinned Git commit.
-- `src/sonar-evidence.mjs` checks scanner task, analysis revision, and quality gate evidence.
-- `src/checkpoint.mjs` saves atomic receipts and an append-only timestamped event log.
-- `src/repair-workflow.mjs` runs discovery, repair, test replay, and Sonar verification in that order on Omega. Each case supplies the four actions and validates its saved checkpoints. The runner requires the repair, test, and Sonar commit SHAs to agree and requires an `OK` gate.
-- `src/candidate-statement.mjs` extracts a single Tirion statement from plain, inline, or fenced replies for case validation.
-- `cases/vernacular-vnc/` is the first verified Sonar-led repair case. Its adapter and patches are case-specific.
-- `cases/unige/` is an earlier test fixture for exception-cause behavior. UNIGE is not the product or the required target repository. SonarQube Cloud Free did not report its `java:S1166` issue, so that adapter remains experimental.
+| Area | What it does |
+| --- | --- |
+| [Core workflow](src/README.md) | Runs discovery, repair, test replay, and verification on Omega. |
+| [Repair examples](cases/README.md) | Contains the pinned VNC and UNIGE cases and their regression patches. |
+| [Live dashboard](dashboard/README.md) | Shows the job queue, Tirion proposals, test outcomes, and SonarQube evidence. |
+| [Shift and recovery scripts](scripts/) | Schedule unattended work and verify recovery after a restart. |
+| [Tests](tests/) | Exercise the repair guards and check that the dashboard displays saved evidence. |
 
 Run artifacts are saved under `runs/` and excluded from Git. The repository contains no Sonar token.
 
