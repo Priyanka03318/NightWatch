@@ -1,4 +1,4 @@
-import { checkAnalysis, checkGate } from './sonar-evidence.mjs';
+import { checkAnalysis, checkGate } from '../../src/sonar-evidence.mjs';
 import { execFile } from 'node:child_process';
 import { promisify } from 'node:util';
 import { mkdir, writeFile, rename, readFile } from 'node:fs/promises';

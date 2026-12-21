@@ -1,51 +1,49 @@
 # Failure Path Repair
 
-The first milestone uses Omega to run one baseline test command on a pinned Git revision and save the evidence. The runner accepts a local repository and command through configuration.
+Failure Path Repair is an overnight developer agent that finds a real failure-handling issue, produces a guarded repair, replays a regression test, and verifies the exact tested commit in SonarQube Cloud. Omega runs the steps and keeps their evidence; Tirion proposes the code change. A candidate is accepted only after the test suite and Sonar quality gate pass.
 
-## Run a baseline
+## Project structure
 
-Install Node 22.18 or later and Git, then run `npm ci`. Use a clean, separate checkout at the required commit and install its build tools. Only use commands and checkouts you trust. Run IDs must be unique because the runner preserves existing evidence.
+- `src/baseline.ts` is a reusable Omega runner for a test command on a pinned Git commit.
+- `src/sonar-evidence.mjs` checks scanner task, analysis revision, and quality gate evidence.
+- `src/checkpoint.mjs` saves atomic receipts and an append-only timestamped event log.
+- `src/candidate-statement.mjs` extracts a single Tirion statement from plain, inline, or fenced replies for case validation.
+- `cases/vernacular-vnc/` is the first verified Sonar-led repair case. Its adapter and patches are case-specific.
+- `cases/unige/` is an earlier test fixture for exception-cause behavior. UNIGE is not the product or the required target repository. SonarQube Cloud Free did not report its `java:S1166` issue, so that adapter remains experimental.
 
-For the first case, use a separate checkout of [UNIGE Events](https://github.com/unige-pinfo6-2026/unige-events) at commit `ec2ca986f11b14d7211511ac13af21c4bbee9e67`. The example uses Windows PowerShell and UNIGE's Maven wrapper. Set `JAVA_HOME` to your JDK 21 installation.
+Run artifacts are saved under `runs/` and excluded from Git. The repository contains no Sonar token.
 
-Copy `examples/unige-windows.json` to `unige.local.json` and fill in `repoPath`. A relative `repoPath` is resolved from the configuration file. The `cwd` field is relative to the target checkout. Use a separate run ID each time:
+## Verified VNC case
 
-```powershell
-npm run baseline -- unige.local.json unige-001
-```
+The public [Vernacular VNC](https://github.com/shinyhut/vernacular-vnc) library has a `java:S2142` finding in `ClientEventHandler.stop()`: an interrupted `join()` clears the caller's interrupt flag, and the catch block fails to restore it. The upstream commit is `50a812c00aaab6f91923b93b0c6802206d5023f2`. Use JDK 17 for this repo's Groovy 3 tests.
 
-Open `runs/unige-001/baseline.json` for the Git revision, command, start and finish times, exit status, Omega run ID, and stdout and stderr. The runner exits with `0` when the command passes, `1` when the command returns nonzero, and `2` for a setup, execution, or workflow error. A command that returns nonzero can indicate a failed test or a build failure. Read the saved output to tell them apart.
+Apply [the regression patch](cases/vernacular-vnc/interrupt-regression.patch) in a separate checkout at that upstream commit with `git am`. The focused `ClientEventHandlerTest` then fails one assertion on the unchanged production code. The [repair patch](cases/vernacular-vnc/interrupt-repair.patch) is a reference output; the workflow makes its own candidate in an isolated checkout.
 
-The UNIGE example exercises two existing service tests. One verifies that a mocked upload failure raises an internal server error. The other verifies that a mocked deletion failure still allows an upload.
+For the verified run, the test-only commit was `71bf1b2e06b1e2d2f22e2291f1601795e7078f10`. Omega found the active Sonar issue, Tirion proposed the accepted statement, and Omega committed candidate `ce14a39b06ec5deb67abff78133d3cc865598a7f`. The regression and all 85 existing tests passed. Sonar scanned that same candidate SHA, found no active issue at the repaired catch, and returned an `OK` gate. See `runs/09fb3f5d-2b73-4da6-9a99-078a2d7b2dce/repair.json` and the [Sonar project](https://sonarcloud.io/project/overview?id=failure-path-repair-nightshift_vernacular-vnc).
 
-### UNIGE exception-cause regression
+## Running it
 
-The [test-only patch](examples/unige-exception-cause.patch) strengthens the upload failure test. It asserts that the internal server error retains the original exception thrown by the mocked S3 client.
+Install Node 22.18+, Git, Tirion, Ollama, Maven, and JDK 17. Run `npm ci`. Keep the test repo in a separate checkout and its working tree clean. Set these environment variables for the VNC case:
 
-Apply the patch with `git am` in a separate UNIGE checkout at the revision above. In a copy of the example configuration, use that checkout and its new `git rev-parse HEAD` value. Replace the `-Dtest` selector with `FileStorageServiceTest#saveImage_s3PutFails_preservesCause`, then run the baseline with a new ID. On the broken source, Maven should report one test, one assertion failure, and zero errors. The assertion expects the original exception instance and observes `null`.
+| Variable | Value |
+| --- | --- |
+| `FPR_VNC_REPO` | Absolute path to the test-only VNC checkout |
+| `FPR_VNC_BASE_SHA` | Full SHA returned by `git rev-parse HEAD` after applying the regression patch |
+| `FPR_MAVEN_CMD` | Absolute path to `mvn.cmd` on Windows |
+| `FPR_SONAR_ORG` | `failure-path-repair-nightshift` |
+| `FPR_SONAR_PROJECT` | `failure-path-repair-nightshift_vernacular-vnc` |
+| `SONAR_TOKEN` | A Sonar token with analysis and project-read access; keep it out of Git and chat |
 
-### UNIGE repair candidate
+Run `npm run repair:vnc`. The workflow scans the failing commit and requires one active S2142 finding at the pinned catch. Tirion may propose up to three statements. Every response is recorded; only the exact interruption-restoring statement may change code. Omega then commits the candidate, runs all 86 tests, scans the same commit, checks the issue disposition, and requires an `OK` gate.
 
-Apply the [repair patch](examples/unige-exception-cause-repair.patch) after the test-only patch in a separate candidate checkout. Set the candidate configuration to that checkout and its latest commit. Use the same regression test selector and a new run ID for the candidate. Then use `FileStorageServiceTest` as the selector in a second run to cover the storage service, including the control that verifies an upload still succeeds if old-file cleanup fails.
+Each run writes `runs/<run-id>/repair.json` and `events.ndjson`. To continue a stopped or blocked run, use `npm run repair:vnc -- <run-id>`. Completed steps are reused after checking the checkout and Sonar analysis. A scanner task file is reused if an upload finished before the process stopped. A candidate commit is reconciled only when its diff contains the one approved source-line addition. A test replay may run again after a crash; no pull request is created by this milestone.
 
-### SonarQube Cloud repair workflow
+With the same environment variables set, `npm run verify:restart:vnc` starts a fresh VNC run, stops it during repair, and restarts that run ID. It saves `crash-proof.json` beside the receipt. If a model response blocks the repair, the same run can be resumed after addressing the issue; `npm run verify:crash-proof -- <run-id>` checks the completed receipt and event trace against the crash evidence.
 
-On Windows, use JDK 21, Node, Git, Tirion, and Ollama with the local model. The upstream Maven wrapper builds and scans the Java project. Create a dedicated **EU Cloud** project owned by your team for sequential baseline and candidate scans on its default branch. Select scanner-based analysis. Use a token with Execute Analysis and access to read the project's issues, task status, analysis history and gate. Keep the token in the process environment.
+The recorded restart run is `858ec223-df2d-4a13-ae4a-d0cee5d5d95c`. The process was stopped in repair, and the resumed workflow reused its Sonar discovery. One Tirion response had the right statement inside inline code; after the response parser was corrected, the same run completed. Candidate `73b6d0802981ba4bd4c97b9667daaef0f326a0af` passed all 86 tests, cleared the S2142 issue, and passed Sonar's gate on that SHA. The local `repair.json`, `events.ndjson`, and `crash-proof.json` retain the evidence; they are excluded from Git because they contain machine-specific run data. This is a verified crash/restart case, not yet a six-hour unattended run.
 
-Set `FPR_SONAR_ORG`, `FPR_SONAR_PROJECT`, `SONAR_TOKEN`, and `FPR_UNIGE_REPO` (the separate checkout containing the test commit `3b32e78469485efe0dafc32a78e7e40d0835eb2e`). Run `npm run repair:unige`. It clones that revision into its run directory, scans it, and requires an active S1166 issue at the upload catch. Omega asks Tirion for a one-line repair, rejects changes outside the approved message-and-cause contract, commits the accepted edit locally, and runs the 22 storage tests. It scans the tested commit and checks the scanner task, server-reported Git revision, issue disposition, and gate by analysis ID. Reserve this project for one run at a time.
+## Baseline runner and earlier fixture
 
-Each run writes `runs/<run-id>/repair.json`. Exit 0 means verified. Exit 2 means blocked; inspect the receipt before retrying. Run `npm run test:sonar` for local checks of the revision and gate decisions.
+The generic baseline runner accepts a JSON configuration with `repoPath`, a full `commit`, relative `cwd`, `command`, `args`, and `timeoutMs`. Run `npm run baseline -- <config.json> <run-id>`. It saves the Omega run ID, Git SHA, exit code, timing, stdout, and stderr in `runs/<run-id>/baseline.json`. Exit `0` means the command passed; exit `1` means the command returned nonzero; exit `2` means setup or execution failed. Inspect the saved output to distinguish a test failure from a build failure.
 
-The first live UNIGE scan did not report S1166: that rule is inactive in the available SonarQube Cloud Free profiles. Keep UNIGE as the first reproducible regression case. The VNC case below is the first complete Sonar-led repair on a real issue.
-
-### Verified Sonar-led case: Vernacular VNC interruption
-
-The public [Vernacular VNC](https://github.com/shinyhut/vernacular-vnc) library has a real `java:S2142` issue in `ClientEventHandler.stop()`: when `join()` is interrupted, the catch block discards the caller's interrupt status. The project uses JDK 17 for its Groovy 3 test suite. Its upstream commit is `50a812c00aaab6f91923b93b0c6802206d5023f2`.
-
-Use a separate checkout. Apply [the regression patch](examples/vernacular-interrupt-regression.patch) with `git am` on the upstream commit. It adds a deterministic test that holds the worker alive while the caller is interrupted. Run `mvn -B -Dtest=ClientEventHandlerTest test`: the unmodified production code fails one assertion because the interrupt flag is cleared. Save the resulting test-only `git rev-parse HEAD` as `FPR_VNC_BASE_SHA`. [The repair patch](examples/vernacular-interrupt-repair.patch) is a reference output and applies after the regression patch. The workflow creates its own isolated candidate; do not apply the repair patch to its input checkout.
-
-Create a separate SonarQube Cloud project for this case. Set `FPR_SONAR_ORG`, `FPR_SONAR_PROJECT`, `SONAR_TOKEN`, `FPR_VNC_REPO`, `FPR_VNC_BASE_SHA`, and `FPR_MAVEN_CMD`. The last variable is the absolute path to `mvn.cmd` on Windows. The VNC workflow currently requires the dedicated project key `failure-path-repair-nightshift_vernacular-vnc`. Run `npm run repair:vnc` from this project folder with Ollama and Tirion available. The local model is used only to propose a statement; the workflow rejects every candidate except the exact interrupt-restoring call, records attempts, and stops after three invalid proposals.
-
-Omega scans the pinned failing commit and requires one active S2142 finding at the shutdown catch. Tirion proposes a change, Omega commits it in the isolated checkout, runs all 86 tests, scans the tested commit, verifies the issue is gone, and requires an `OK` quality gate on the same SHA. It saves scanner logs, the Tirion attempts, the test replay, and `runs/<run-id>/repair.json`. A blocked run can resume from a saved checkpoint with `npm run repair:vnc -- <run-id>`; it checks the checkout and current Sonar analysis before skipping discovery.
-
-The verified local run is `runs/09fb3f5d-2b73-4da6-9a99-078a2d7b2dce/repair.json`. Its baseline SHA is `71bf1b2e06b1e2d2f22e2291f1601795e7078f10`; Tirion's accepted candidate SHA is `ce14a39b06ec5deb67abff78133d3cc865598a7f`. The regression and all 85 existing tests pass. The candidate Sonar analysis reports no active S2142 issue at the catch and a passing gate. The associated project is [Vernacular VNC — Failure Path Repair](https://sonarcloud.io/project/overview?id=failure-path-repair-nightshift_vernacular-vnc).
+The UNIGE example and its patches are retained only under `cases/unige/`. It demonstrates a separate exception-cause regression, not the Sonar-led VNC repair or the target product architecture.

@@ -7,9 +7,12 @@
   },
   "scripts": {
     "baseline": "node src/baseline.ts",
-    "repair:unige": "node src/repair.mjs",
-    "repair:vnc": "node src/repair-vnc.mjs",
-    "test:sonar": "node --test tests/sonar-evidence.test.mjs"
+    "case:unige:experimental": "node cases/unige/repair.mjs",
+    "repair:vnc": "node cases/vernacular-vnc/repair.mjs",
+    "verify:restart:vnc": "node scripts/crash-restart-vnc.mjs",
+    "verify:crash-proof": "node scripts/verify-crash-proof.mjs",
+    "test:sonar": "node --test tests/sonar-evidence.test.mjs",
+    "test:candidate": "node --test tests/candidate-statement.test.mjs"
   },
   "dependencies": {
     "@future-agi/omega-core": "1.8.3"
