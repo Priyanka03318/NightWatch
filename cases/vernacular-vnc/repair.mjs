@@ -204,5 +204,5 @@ await runRepairWorkflow({
     if (name === 'repair' && (await git('rev-parse','HEAD') !== candidate || await git('status','--porcelain'))) throw Error('Resume candidate SHA or checkout mismatch');
   },
 });
-console.log(receipt.status, join(dir,'repair.json'));
+console.log(receipt.status === 'verified' ? 'Repair verified' : 'Repair blocked');
 process.exit(receipt.status === 'verified' ? 0 : 2);

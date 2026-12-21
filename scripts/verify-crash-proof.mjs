@@ -22,7 +22,7 @@ const receipt = JSON.parse(await readFile(join(dir, 'repair.json'), 'utf8'));
 const events = (await readFile(join(dir, 'events.ndjson'), 'utf8')).trim().split(/\r?\n/).map(line => JSON.parse(line));
 const commitCount = receipt.steps.repair?.candidate ? Number((await exec('git', [
   '-C', join(dir, 'checkout'), 'rev-list', '--count',
-  receipt.steps.discover.sha + '..' + receipt.steps.repair.candidate,
+  receipt.steps.discover.sha + '..' + receipt.steps.repair.candidate, '--',
 ], { windowsHide: true })).stdout.trim()) : 0;
 const stopped = events.findIndex(event => event.type === 'phase_started' && event.phase === proof.stoppedPhase);
 const resumed = events.findIndex((event, index) => index > stopped && event.type === 'run_resumed');

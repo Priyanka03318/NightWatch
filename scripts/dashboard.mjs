@@ -6,7 +6,7 @@ import { join } from 'node:path';
 const root = fileURLToPath(new URL('../', import.meta.url));
 const shift = process.argv[2] ?? 'overnight-01';
 const port = Number(process.argv[3] ?? 4317);
-if (!/^[a-z0-9][a-z0-9-]{0,23}$/.test(shift) || !Number.isInteger(port) || port < 1 || port > 65535) {
+if (!/^[a-z0-9][a-z0-9-]{0,23}$/.test(shift) || !Number.isInteger(port) || port < 0 || port > 65535) {
   throw Error('Usage: npm run dashboard -- [shift-id] [port]');
 }
 
@@ -85,7 +85,8 @@ const server = createServer(async (request, response) => {
   response.setHeader('X-Content-Type-Options', 'nosniff');
   response.setHeader('Content-Security-Policy', "default-src 'self'; base-uri 'none'; frame-ancestors 'none'");
   try {
-    if (request.headers.host !== `127.0.0.1:${port}` && request.headers.host !== `localhost:${port}`) {
+    const listeningPort = server.address().port;
+    if (request.headers.host !== `127.0.0.1:${listeningPort}` && request.headers.host !== `localhost:${listeningPort}`) {
       response.writeHead(403).end();
     } else if (request.method !== 'GET') {
       response.writeHead(405).end();
@@ -104,4 +105,5 @@ const server = createServer(async (request, response) => {
   }
 });
 
-server.listen(port, '127.0.0.1', () => console.log(`Dashboard: http://127.0.0.1:${port}`));
+server.listen(port, '127.0.0.1', () => console.log(`Dashboard: http://127.0.0.1:${server.address().port}`));
+if (process.connected) process.once('disconnect', () => server.close());
