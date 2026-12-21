@@ -1,21 +1,16 @@
 import { checkAnalysis, checkGate } from '../../src/sonar-evidence.mjs';
+import { runRepairWorkflow } from '../../src/repair-workflow.mjs';
 import { execFile } from 'node:child_process';
 import { promisify } from 'node:util';
-import { mkdir, writeFile, rename, readFile } from 'node:fs/promises';
+import { mkdir, writeFile, readFile } from 'node:fs/promises';
 import { resolve, join } from 'node:path';
 import { randomUUID } from 'node:crypto';
-import { AgentWorkflowRunner, OmegaRuntime, ToolRegistry, defineWorkflow, inputStep, tool, toolStep, outputStep } from '@future-agi/omega-core';
 
 const exec = promisify(execFile);
 const runId = randomUUID();
 const dir = resolve('runs', runId);
 await mkdir(dir, { recursive: true });
 const receipt = { runId, status: 'running', steps: {}, error: '' };
-const save = async () => {
-  const path = join(dir, 'repair.json');
-  await writeFile(path + '.tmp', JSON.stringify(receipt, null, 2));
-  await rename(path + '.tmp', path);
-};
 const env = { ...process.env };
 delete env.SONAR_TOKEN;
 const token = process.env.SONAR_TOKEN;
@@ -119,27 +114,6 @@ const phases = {
     return { ...analysis, gate: 'OK' };
   },
 };
-const registry = new ToolRegistry();
-const steps = [inputStep()];
-for (const [name, action] of Object.entries(phases)) {
-  const worker = tool({ name, description: name, inputSchema:{type:'object',properties:{}}, execute: async () => {
-    if (receipt.status === 'blocked') return 'blocked';
-    try { receipt.steps[name] = await action(); }
-    catch (err) {
-      receipt.status = 'blocked';
-      receipt.error = name + ': ' + (err.code !== undefined ? 'command failed (' + err.code + ')' : err.message);
-    }
-    await save();
-    return receipt.status;
-  }});
-  registry.register(worker);
-  steps.push(toolStep(name + '_step', worker, {arguments:{}}));
-}
-steps.push(outputStep('result',{inputFrom:'nodes.verify_step.content'}));
-const {workflow} = defineWorkflow({id:'unige_repair',name:'UNIGE failure path repair',steps});
-const result = await new AgentWorkflowRunner({runtime:new OmegaRuntime({tools:registry}),journal:false}).run(workflow,{input:{runId}});
-receipt.omegaRunId = result.id;
-receipt.status = result.status === 'succeeded' && receipt.steps.verify?.gate === 'OK' ? 'verified' : 'blocked';
-await save();
+await runRepairWorkflow({ id: 'unige_repair', name: 'UNIGE failure path repair', runId, dir, receipt, phases });
 console.log(receipt.status, receipt.error, join(dir,'repair.json'));
 process.exit(receipt.status === 'verified' ? 0 : 2);

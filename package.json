@@ -12,6 +12,7 @@
     "verify:restart:vnc": "node scripts/crash-restart-vnc.mjs",
     "verify:crash-proof": "node scripts/verify-crash-proof.mjs",
     "test:sonar": "node --test tests/sonar-evidence.test.mjs",
+    "test:repair": "node --test tests/repair-workflow.test.mjs",
     "test:candidate": "node --test tests/candidate-statement.test.mjs"
   },
   "dependencies": {

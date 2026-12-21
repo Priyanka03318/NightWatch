@@ -7,11 +7,14 @@ Failure Path Repair is an overnight developer agent that finds a real failure-ha
 - `src/baseline.ts` is a reusable Omega runner for a test command on a pinned Git commit.
 - `src/sonar-evidence.mjs` checks scanner task, analysis revision, and quality gate evidence.
 - `src/checkpoint.mjs` saves atomic receipts and an append-only timestamped event log.
+- `src/repair-workflow.mjs` runs discovery, repair, test replay, and Sonar verification in that order on Omega. Each case supplies the four actions and validates its saved checkpoints. The runner requires the repair, test, and Sonar commit SHAs to agree and requires an `OK` gate.
 - `src/candidate-statement.mjs` extracts a single Tirion statement from plain, inline, or fenced replies for case validation.
 - `cases/vernacular-vnc/` is the first verified Sonar-led repair case. Its adapter and patches are case-specific.
 - `cases/unige/` is an earlier test fixture for exception-cause behavior. UNIGE is not the product or the required target repository. SonarQube Cloud Free did not report its `java:S1166` issue, so that adapter remains experimental.
 
 Run artifacts are saved under `runs/` and excluded from Git. The repository contains no Sonar token.
+
+Run `npm run test:repair` to exercise the shared workflow with local fixtures. The tests cover reusing a discovery checkpoint and blocking a failed replay, a stale scan, and a failing quality gate.
 
 ## Verified VNC case
 

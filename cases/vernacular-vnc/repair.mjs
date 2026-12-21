@@ -1,12 +1,12 @@
 import { checkAnalysis, checkGate } from '../../src/sonar-evidence.mjs';
-import { appendEvent, saveReceipt } from '../../src/checkpoint.mjs';
+import { appendEvent } from '../../src/checkpoint.mjs';
 import { extractSingleStatement } from '../../src/candidate-statement.mjs';
+import { runRepairWorkflow } from '../../src/repair-workflow.mjs';
 import { execFile } from 'node:child_process';
 import { promisify } from 'node:util';
 import { mkdir, writeFile, readFile } from 'node:fs/promises';
 import { resolve, join } from 'node:path';
 import { randomUUID } from 'node:crypto';
-import { AgentWorkflowRunner, OmegaRuntime, ToolRegistry, defineWorkflow, inputStep, tool, toolStep, outputStep } from '@future-agi/omega-core';
 
 const exec = promisify(execFile);
 const resumeId = process.argv[2];
@@ -25,18 +25,18 @@ const receipt = resumeId ? JSON.parse(await readFile(join(dir, 'repair.json'), '
 if (receipt.runId !== runId || receipt.status === 'verified' || !receipt.steps || typeof receipt.steps !== 'object') throw Error('Invalid or already verified run receipt');
 receipt.status = 'running';
 receipt.error = '';
-const save = () => saveReceipt(dir, receipt);
 const event = (type, data) => appendEvent(dir, type, data);
 const env = { ...process.env };
 delete env.SONAR_TOKEN;
 const token = process.env.SONAR_TOKEN;
 const project = env.FPR_SONAR_PROJECT;
 const org = env.FPR_SONAR_ORG;
-const base = resumeId ? receipt.steps.discover?.sha :
-  env.FPR_VNC_BASE_SHA || '71bf1b2e06b1e2d2f22e2291f1601795e7078f10';
+const base = receipt.baseSha ?? receipt.steps.discover?.sha ??
+  (env.FPR_VNC_BASE_SHA || '71bf1b2e06b1e2d2f22e2291f1601795e7078f10');
 if (!/^[a-f0-9]{40}$/.test(base)) throw Error('Set FPR_VNC_BASE_SHA to the full test-only commit SHA');
-await save();
-await event(resumeId ? 'run_resumed' : 'run_started', { runId, inFlight: receipt.inFlight?.name || null });
+if (receipt.sonarProject && receipt.sonarProject !== project) throw Error('Resume Sonar project differs from the saved run');
+receipt.baseSha = base;
+receipt.sonarProject = project;
 const repo = join(dir, 'checkout');
 const backend = repo;
 const source = 'src/main/java/com/shinyhut/vernacular/client/ClientEventHandler.java';
@@ -133,7 +133,6 @@ const phases = {
       const diff = await git('diff','--unified=0',base + '..' + head,'--',source);
       if (await git('rev-list','--count',base + '..' + head) !== '1' ||
           changed.length !== 1 || changed[0] !== source ||
-          !diff.includes('+' + fixedStatement) ||
           diff.split(/\r?\n/).filter(line => /^[+-]/.test(line) && !/^(---|\+\+\+)/.test(line)).join('\n') !== '+' + '            ' + fixedStatement) {
         throw Error('Interrupted repair left an unexpected commit');
       }
@@ -192,56 +191,18 @@ const phases = {
     return { ...analysis, gate: 'OK' };
   },
 };
-const registry = new ToolRegistry();
-const steps = [inputStep()];
-for (const [name, action] of Object.entries(phases)) {
-  const worker = tool({ name, description: name, inputSchema:{type:'object',properties:{}}, execute: async () => {
-    if (receipt.status === 'blocked') return 'blocked';
-    if (receipt.steps[name]) {
-      try {
-        if (name === 'discover' && !receipt.steps.repair) {
-          if (await git('rev-parse','HEAD') !== base || await git('status','--porcelain')) throw Error('Resume checkout differs from discovered baseline');
-          const current = await latest();
-          if (current?.key !== receipt.steps.discover.analysisId || current.revision !== base) throw Error('Resume baseline scan was superseded');
-        }
-        if (name === 'repair' && await git('rev-parse','HEAD') !== candidate) throw Error('Resume candidate SHA mismatch');
-        await event('phase_reused', { phase: name });
-        return 'already completed';
-      } catch (error) {
-        receipt.status = 'blocked';
-        receipt.error = name + ': ' + error.message;
-        await save();
-        return 'blocked';
-      }
+await runRepairWorkflow({
+  id: 'vnc_repair', name: 'VNC failure path repair', runId, dir, receipt,
+  resume: Boolean(resumeId), phases,
+  async validateReuse(name) {
+    if (name === 'discover' && !receipt.steps.repair) {
+      // The repair phase checks for exactly one allowed commit if it was interrupted after committing.
+      if (await git('status','--porcelain')) throw Error('Resume checkout has uncommitted changes');
+      const current = await latest();
+      if (current?.key !== receipt.steps.discover.analysisId || current.revision !== base) throw Error('Resume baseline scan was superseded');
     }
-    receipt.inFlight = { name, startedAt: new Date().toISOString() };
-    await save();
-    await event('phase_started', { phase: name });
-    try {
-      receipt.steps[name] = await action();
-      receipt.inFlight = null;
-      await save();
-      await event('phase_completed', { phase: name });
-    }
-    catch (err) {
-      receipt.status = 'blocked';
-      receipt.error = name + ': ' + (err.code !== undefined ? 'command failed (' + err.code + ')' : err.message);
-      receipt.inFlight = null;
-      await event('phase_failed', { phase: name, error: receipt.error });
-    }
-    await save();
-    return receipt.status;
-  }});
-  registry.register(worker);
-  steps.push(toolStep(name + '_step', worker, {arguments:{}}));
-}
-steps.push(outputStep('result',{inputFrom:'nodes.verify_step.content'}));
-const {workflow} = defineWorkflow({id:'vnc_repair',name:'VNC failure path repair',steps});
-const result = await new AgentWorkflowRunner({runtime:new OmegaRuntime({tools:registry}),journal:false}).run(workflow,{input:{runId}});
-receipt.omegaRunId = result.id;
-receipt.omegaRunIds = [...(receipt.omegaRunIds || []), result.id];
-receipt.status = result.status === 'succeeded' && receipt.steps.verify?.gate === 'OK' ? 'verified' : 'blocked';
-await save();
-await event('run_finished', { status: receipt.status });
+    if (name === 'repair' && (await git('rev-parse','HEAD') !== candidate || await git('status','--porcelain'))) throw Error('Resume candidate SHA or checkout mismatch');
+  },
+});
 console.log(receipt.status, receipt.error, join(dir,'repair.json'));
 process.exit(receipt.status === 'verified' ? 0 : 2);
