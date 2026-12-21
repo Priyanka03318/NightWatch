@@ -1,0 +1,17 @@
+{
+  "name": "failure-path-repair",
+  "private": true,
+  "type": "module",
+  "engines": {
+    "node": ">=22.18.0"
+  },
+  "scripts": {
+    "baseline": "node src/baseline.ts",
+    "repair:unige": "node src/repair.mjs",
+    "repair:vnc": "node src/repair-vnc.mjs",
+    "test:sonar": "node --test tests/sonar-evidence.test.mjs"
+  },
+  "dependencies": {
+    "@future-agi/omega-core": "1.8.3"
+  }
+}
