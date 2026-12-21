@@ -16,7 +16,9 @@ Run artifacts are saved under `runs/` and excluded from Git. The repository cont
 
 Run `npm run test:repair` to exercise the shared workflow with local fixtures. The tests cover reusing a discovery checkpoint and blocking a failed replay, a stale scan, and a failing quality gate.
 
-Run `npm test` for the full local suite. `npm run test:coverage` also writes `coverage/lcov.info` for the [Failure Path Repair SonarQube project](https://sonarcloud.io/project/overview?id=failure-path-repair-nightshift_failure-path-repair). With the project token set in `SONAR_TOKEN`, run `npm exec --yes --package=@sonar/scan -- sonar -Dsonar.qualitygate.wait=true` from the repository root to analyze the project. The VNC example uses its own separate SonarQube project.
+Run `npm test` for the full local suite. `npm run test:coverage` also writes `coverage/lcov.info` for the [Failure Path Repair SonarQube project](https://sonarcloud.io/project/overview?id=failure-path-repair-nightshift_failure-path-repair). With the project token set in `SONAR_TOKEN`, run `npx --yes @sonar/scan@5.1.0 "-Dsonar.qualitygate.wait=true"` from the repository root to analyze the project. The VNC example uses its own separate SonarQube project.
+
+GitHub Actions runs the tests on pull requests and pushes to `main`. Add `SONAR_TOKEN` as a GitHub Actions repository secret to enable the Sonar quality gate step on `main`.
 
 ## Verified VNC case
 
