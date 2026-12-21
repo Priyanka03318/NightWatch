@@ -62,6 +62,10 @@ Baseline configurations are resolved relative to the plan. Use configurations yo
 
 The scheduler saves timestamps and run IDs to `runs/shift-<shift-id>/events.ndjson` and writes `summary.json` when the queue finishes. Follow the run IDs to each job’s test or repair evidence. Start each shift with a new name. If the scheduler stops, its event log shows which work finished, and a VNC repair can be resumed using its recorded run ID. The scheduler does not automatically restart the whole queue. For a six-hour demonstration, use a plan with meaningful work scheduled across the full window and keep the runner and required services available.
 
+### Local dashboard
+
+In a second terminal, run `npm run dashboard -- overnight-01` with the shift ID you want to watch. Open [the local dashboard](http://127.0.0.1:4317) to see the queue, select a job, and inspect its Omega events, Tirion proposals, test results, and Sonar gate. The page refreshes from the saved run files every few seconds. You can open it during a shift or revisit a completed run for recording.
+
 ## Baseline runner and earlier fixture
 
 The generic baseline runner accepts a JSON configuration with `repoPath`, a full `commit`, relative `cwd`, `command`, `args`, and `timeoutMs`. Run `npm run baseline -- <config.json> <run-id>`. It saves the Omega run ID, Git SHA, exit code, timing, stdout, and stderr in `runs/<run-id>/baseline.json`. Exit `0` means the command passed; exit `1` means the command returned nonzero; exit `2` means setup or execution failed. Inspect the saved output to distinguish a test failure from a build failure.

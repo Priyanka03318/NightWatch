@@ -1,0 +1,32 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Night Shift | Failure Path Repair</title>
+  <link rel="stylesheet" href="/style.css">
+  <script src="/app.js" type="module"></script>
+</head>
+<body>
+  <header class="masthead wrap">
+    <span class="brand"><span class="mark" aria-hidden="true">◒</span> Failure Path Repair</span>
+    <span id="connection" role="status">Connecting…</span>
+  </header>
+  <main class="wrap">
+    <section class="overview" aria-labelledby="title">
+      <div><h1 id="title">Night Shift</h1><p id="shift-name">Reading the shift log…</p></div>
+      <div class="shift-stats"><div><strong id="elapsed">—</strong><span>Elapsed</span></div><div><strong id="progress">—</strong><span>Jobs finished</span></div></div>
+    </section>
+    <section class="schedule" aria-labelledby="schedule-title">
+      <header><h2 id="schedule-title">Omega job queue</h2><p id="next"></p></header>
+      <ol id="jobs"></ol>
+    </section>
+    <section class="inspection" aria-labelledby="selected-name">
+      <header><h2 id="selected-name">Job evidence</h2><span id="selected-status"></span></header>
+      <ol id="phases" class="phases"></ol>
+      <div id="evidence" class="evidence"></div>
+      <details id="timeline-panel"><summary>Omega event log</summary><ol id="timeline"></ol></details>
+    </section>
+  </main>
+</body>
+</html>

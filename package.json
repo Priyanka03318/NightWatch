@@ -8,6 +8,7 @@
   "scripts": {
     "baseline": "node src/baseline.ts",
     "night-shift": "node scripts/night-shift.mjs",
+    "dashboard": "node scripts/dashboard.mjs",
     "case:unige:experimental": "node cases/unige/repair.mjs",
     "repair:vnc": "node cases/vernacular-vnc/repair.mjs",
     "verify:restart:vnc": "node scripts/crash-restart-vnc.mjs",
