@@ -45,6 +45,23 @@ With the same environment variables set, `npm run verify:restart:vnc` starts a f
 
 The recorded restart run is `858ec223-df2d-4a13-ae4a-d0cee5d5d95c`. The process was stopped in repair, and the resumed workflow reused its Sonar discovery. One Tirion response had the right statement inside inline code; after the response parser was corrected, the same run completed. Candidate `73b6d0802981ba4bd4c97b9667daaef0f326a0af` passed all 86 tests, cleared the S2142 issue, and passed Sonar's gate on that SHA. The local `repair.json`, `events.ndjson`, and `crash-proof.json` retain the evidence; they are excluded from Git because they contain machine-specific run data. This is a verified crash/restart case, not yet a six-hour unattended run.
 
+## Unattended shifts
+
+Run `npm run night-shift -- <plan.json> <shift-id>`. A plan lists when each job becomes eligible, in seconds from the start of the shift. Jobs run one at a time, and failed tests and blocked repairs are recorded before the queue continues. The shift ends when all scheduled jobs finish.
+
+```json
+{
+  "jobs": [
+    { "id": "uncaught-interrupt", "kind": "baseline", "afterSeconds": 0, "config": "interrupt.json" },
+    { "id": "repair-interrupt", "kind": "vnc-repair", "afterSeconds": 300 }
+  ]
+}
+```
+
+Baseline configurations are resolved relative to the plan. Use configurations you control because they specify commands to run. A `vnc-repair` job uses the VNC environment variables above. Add `runId` to that job to continue an existing VNC repair. Already verified repairs are recorded as such without rerunning them.
+
+The scheduler saves timestamps and run IDs to `runs/shift-<shift-id>/events.ndjson` and writes `summary.json` when the queue finishes. Follow the run IDs to each job’s test or repair evidence. Start each shift with a new name. If the scheduler stops, its event log shows which work finished, and a VNC repair can be resumed using its recorded run ID. The scheduler does not automatically restart the whole queue. For a six-hour demonstration, use a plan with meaningful work scheduled across the full window and keep the runner and required services available.
+
 ## Baseline runner and earlier fixture
 
 The generic baseline runner accepts a JSON configuration with `repoPath`, a full `commit`, relative `cwd`, `command`, `args`, and `timeoutMs`. Run `npm run baseline -- <config.json> <run-id>`. It saves the Omega run ID, Git SHA, exit code, timing, stdout, and stderr in `runs/<run-id>/baseline.json`. Exit `0` means the command passed; exit `1` means the command returned nonzero; exit `2` means setup or execution failed. Inspect the saved output to distinguish a test failure from a build failure.
