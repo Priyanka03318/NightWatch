@@ -171,7 +171,7 @@ const phases = {
       '} catch (InterruptedException ignored) {\n            ' + statement + '\n        }');
     await writeFile(path, normalized.replace(oldBlock, fixedBlock).replace(/\n/g, newline));
     await git('add','--',source);
-    await git('-c','user.name=Failure Path Repair','-c','user.email=fpr@example.invalid','-c','commit.gpgSign=false','commit','-m','fix(vnc): preserve shutdown interruption');
+    await git('-c','user.name=NightWatch','-c','user.email=fpr@example.invalid','-c','commit.gpgSign=false','commit','-m','fix(vnc): preserve shutdown interruption');
     candidate = await git('rev-parse','HEAD');
     return { candidate };
   },
@@ -192,7 +192,7 @@ const phases = {
   },
 };
 await runRepairWorkflow({
-  id: 'vnc_repair', name: 'VNC failure path repair', runId, dir, receipt,
+  id: 'vnc_repair', name: 'NightWatch VNC repair', runId, dir, receipt,
   resume: Boolean(resumeId), phases,
   async validateReuse(name) {
     if (name === 'discover' && !receipt.steps.repair) {

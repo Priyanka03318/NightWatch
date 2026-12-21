@@ -137,7 +137,7 @@ async function main() {
   const tools = new ToolRegistry();
   tools.register(baselineTool);
   const { workflow } = defineWorkflow({
-    id: 'baseline', name: 'Failure Path Repair baseline',
+    id: 'baseline', name: 'NightWatch baseline',
     steps: [inputStep(), toolStep('test', baselineTool, { arguments: {} }),
       outputStep('result', { inputFrom: 'nodes.test.content' })],
   });

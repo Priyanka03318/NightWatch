@@ -93,7 +93,7 @@ const phases = {
     const path = join(backend,source);
     await writeFile(path,(await readFile(path,'utf8')).replace(oldLine,statement));
     await git('add','--','backend/' + source);
-    await git('-c','user.name=Failure Path Repair','-c','user.email=fpr@example.invalid','-c','commit.gpgSign=false','commit','-m','fix(storage): preserve upload failure cause');
+    await git('-c','user.name=NightWatch','-c','user.email=fpr@example.invalid','-c','commit.gpgSign=false','commit','-m','fix(storage): preserve upload failure cause');
     candidate = await git('rev-parse','HEAD');
     return { candidate };
   },
@@ -115,6 +115,6 @@ const phases = {
     return { ...analysis, gate: 'OK' };
   },
 };
-await runRepairWorkflow({ id: 'unige_repair', name: 'UNIGE failure path repair', runId, dir, receipt, phases });
+await runRepairWorkflow({ id: 'unige_repair', name: 'NightWatch UNIGE repair', runId, dir, receipt, phases });
 console.log(receipt.status, receipt.error, join(dir,'repair.json'));
 process.exit(receipt.status === 'verified' ? 0 : 2);

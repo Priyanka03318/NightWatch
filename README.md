@@ -1,6 +1,6 @@
-# Failure Path Repair
+# NightWatch
 
-Failure Path Repair is an overnight developer agent that finds a real failure-handling issue, produces a guarded repair, replays a regression test, and verifies the exact tested commit in SonarQube Cloud. Omega runs the steps and keeps their evidence; Tirion proposes the code change. A candidate is accepted only after the test suite and Sonar quality gate pass.
+NightWatch is an overnight developer agent that finds a real failure-handling issue, produces a guarded repair, replays a regression test, and verifies the exact tested commit in SonarQube Cloud. Omega runs the steps and saves the evidence. Tirion proposes the code change. A candidate is accepted only after the test suite and Sonar quality gate pass.
 
 ## Project structure
 
@@ -16,7 +16,7 @@ Run artifacts are saved under `runs/` and excluded from Git. The repository cont
 
 Run `npm run test:repair` to exercise the shared workflow with local fixtures. The tests cover reusing a discovery checkpoint and blocking a failed replay, a stale scan, and a failing quality gate.
 
-Run `npm test` for the full local suite. `npm run test:coverage` also writes `coverage/lcov.info` for the [Failure Path Repair SonarQube project](https://sonarcloud.io/project/overview?id=failure-path-repair-nightshift_failure-path-repair). With the project token set in `SONAR_TOKEN`, run `npx --yes @sonar/scan@5.1.0 "-Dsonar.qualitygate.wait=true"` from the repository root to analyze the project. The VNC example uses its own separate SonarQube project.
+Run `npm test` for the full local suite. `npm run test:coverage` also writes `coverage/lcov.info` for the [NightWatch SonarQube project](https://sonarcloud.io/project/overview?id=failure-path-repair-nightshift_failure-path-repair). With the project token set in `SONAR_TOKEN`, run `npx --yes @sonar/scan@5.1.0 "-Dsonar.qualitygate.wait=true"` from the repository root to analyze the project. The VNC example uses its own separate SonarQube project.
 
 GitHub Actions runs the tests on pull requests and pushes to `main`. Add `SONAR_TOKEN` as a GitHub Actions repository secret to enable the Sonar quality gate step on `main`.
 
