@@ -129,4 +129,4 @@ async function refresh() {
 }
 
 setInterval(updateClock, 1000);
-refresh();
+void refresh();

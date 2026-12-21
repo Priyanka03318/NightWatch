@@ -1,5 +1,5 @@
 import { execFile } from 'node:child_process';
-import { readFile, writeFile } from 'node:fs/promises';
+import { readFile, readdir, writeFile } from 'node:fs/promises';
 import { join, resolve } from 'node:path';
 import { promisify } from 'node:util';
 
@@ -8,7 +8,10 @@ const runId = process.argv[2];
 if (!/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/.test(runId || '')) {
   throw Error('Usage: node scripts/verify-crash-proof.mjs <run-id>');
 }
-const dir = resolve('runs', runId);
+const runs = resolve('runs');
+const run = (await readdir(runs, { withFileTypes: true })).find(entry => entry.isDirectory() && entry.name === runId);
+if (!run) throw Error('Run directory not found');
+const dir = join(runs, run.name);
 const proofPath = join(dir, 'crash-proof.json');
 const proof = JSON.parse(await readFile(proofPath, 'utf8'));
 if (proof.resumeExitCode !== undefined) {

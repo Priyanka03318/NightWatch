@@ -13,3 +13,8 @@ test('reject multi-statement output and leave incorrect code for the guard to re
   assert.equal(extractSingleStatement('```java\nThread.join();\n' + correct + '\n```'), null);
   assert.notEqual(extractSingleStatement('`Thread.join();`'), correct);
 });
+
+test('reject incomplete or multiple fenced proposals', () => {
+  assert.equal(extractSingleStatement('```java\n' + correct), null);
+  assert.equal(extractSingleStatement('```java\n' + correct + '\n```\n```java\n' + correct + '\n```'), null);
+});

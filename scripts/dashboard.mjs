@@ -57,7 +57,14 @@ async function details(job) {
 }
 
 async function snapshot() {
-  const dir = join(root, 'runs', `shift-${shift}`);
+  const runs = join(root, 'runs');
+  const entries = await readdir(runs, { withFileTypes: true }).catch(error => {
+    if (error.code !== 'ENOENT') throw error;
+    return [];
+  });
+  const shiftDir = entries.find(entry => entry.isDirectory() && entry.name === `shift-${shift}`);
+  if (!shiftDir) return { shift, jobs: [], observedAt: new Date().toISOString() };
+  const dir = join(runs, shiftDir.name);
   const trace = await events(join(dir, 'events.ndjson'));
   const start = trace.find(event => event.type === 'shift_started');
   const end = trace.findLast(event => event.type === 'shift_finished');

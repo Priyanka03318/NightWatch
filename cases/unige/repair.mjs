@@ -1,5 +1,6 @@
 import { checkAnalysis, checkGate } from '../../src/sonar-evidence.mjs';
 import { runRepairWorkflow } from '../../src/repair-workflow.mjs';
+import { extractSingleStatement } from '../../src/candidate-statement.mjs';
 import { execFile } from 'node:child_process';
 import { promisify } from 'node:util';
 import { mkdir, writeFile, readFile } from 'node:fs/promises';
@@ -87,7 +88,7 @@ const phases = {
     const prompt = 'Sonar java:S1166 ' + issueKey + ': fix this statement to retain the caught Exception e. Preserve the entire existing message expression verbatim. Output one Java statement only. Original: ' + oldLine;
     const draft = await run('tirion', ['--mode','build','--access','manual','--deny-tool','*','--no-memory-auto-save','--prompt-permission-mode','fail-on-ask','--reasoning-effort','off','--timeout','300','--max-output-tokens','350','--prompt',prompt], dir, { ...env, TIRION_OFFLINE:'1', TIRION_BUILD_PROVIDER_PROFILE:'ollama', TIRION_BUILD_BASE_MODEL:env.TIRION_BUILD_BASE_MODEL || 'qwen3.5:2b', OLLAMA_NUM_CTX:'4096' });
     await writeFile(join(dir,'tirion.txt'),draft);
-    const statement = draft.replace(/^```(?:java)?\s*|\s*```$/g,'').trim();
+    const statement = extractSingleStatement(draft);
     if (statement !== oldLine.replace('getMessage());','getMessage(), e);')) throw Error('Tirion candidate did not preserve the exception and its message');
     const path = join(backend,source);
     await writeFile(path,(await readFile(path,'utf8')).replace(oldLine,statement));
