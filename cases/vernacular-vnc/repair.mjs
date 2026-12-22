@@ -46,6 +46,12 @@ const run = async (cmd, args, cwd = dir, vars = env) => (await exec(cmd, args, {
   cwd, env: vars, windowsHide: true, timeout: 600000, maxBuffer: 8 * 1024 * 1024,
 })).stdout.trim();
 const git = (...args) => run('git', args, repo);
+async function saveChange(candidateSha) {
+  const patch = await git('diff', base, candidateSha, '--', source);
+  if (!patch.includes('+' + '            ' + fixedStatement)) throw Error('Candidate patch is missing the approved change');
+  await writeFile(join(dir, 'change.patch'), patch + '\n');
+  return { candidate: candidateSha, changedFiles: [source], changePath: join(dir, 'change.patch') };
+}
 const api = async (route, params) => {
   const url = new URL('/api/' + route, 'https://sonarcloud.io');
   url.search = new URLSearchParams(params).toString();
@@ -138,7 +144,7 @@ const phases = {
       }
       candidate = head;
       await event('candidate_reconciled', { candidate });
-      return { candidate };
+      return saveChange(candidate);
     }
     const prompts = [
       'In Java, a method catches InterruptedException from Thread.join() and must preserve the current thread interrupted status. What single Java statement goes inside the catch? Return that statement only.',
@@ -173,7 +179,7 @@ const phases = {
     await git('add','--',source);
     await git('-c','user.name=NightWatch','-c','user.email=fpr@example.invalid','-c','commit.gpgSign=false','commit','-m','fix(vnc): preserve shutdown interruption');
     candidate = await git('rev-parse','HEAD');
-    return { candidate };
+    return saveChange(candidate);
   },
   async replay() {
     const log = await maven(['-B','clean','test'], 'replay');

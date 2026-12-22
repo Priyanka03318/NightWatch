@@ -1,6 +1,7 @@
 import { checkAnalysis, checkGate } from '../../src/sonar-evidence.mjs';
 import { runRepairWorkflow } from '../../src/repair-workflow.mjs';
 import { extractSingleStatement } from '../../src/candidate-statement.mjs';
+import { withJavaMajor } from '../../src/java-runtime.mjs';
 import { execFile } from 'node:child_process';
 import { promisify } from 'node:util';
 import { mkdir, writeFile, readFile } from 'node:fs/promises';
@@ -35,9 +36,9 @@ const api = async (route, params) => {
 };
 const latest = async () => (await api('project_analyses/search', { project, ps: '1' })).analyses[0];
 let lineNumber, issueKey, candidate;
-const maven = (args, scan = false) => run('powershell.exe', ['-NoProfile', '-NonInteractive', '-Command',
+const maven = async (args, scan = false) => run('powershell.exe', ['-NoProfile', '-NonInteractive', '-Command',
   "$ErrorActionPreference='Stop'; $a = ConvertFrom-Json $env:FPR_MAVEN_ARGS; & .\\mvnw.cmd @a; exit $LASTEXITCODE"
-], backend, { ...env, FPR_MAVEN_ARGS: JSON.stringify(args), ...(scan ? { SONAR_TOKEN: token } : {}) });
+], backend, { ...await withJavaMajor(env, 21), FPR_MAVEN_ARGS: JSON.stringify(args), ...(scan ? { SONAR_TOKEN: token } : {}) });
 async function scan(sha, stage) {
   if (await git('rev-parse', 'HEAD') !== sha || await git('status', '--porcelain')) throw Error('Checkout changed before scan');
   const report = join(dir, stage + '-task.txt');

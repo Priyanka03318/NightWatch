@@ -1,79 +1,90 @@
 # NightWatch
 
-NightWatch repairs failure-handling bugs overnight and leaves the evidence for review in the morning. Omega coordinates the work, Tirion proposes a patch, and SonarQube checks the exact commit that passed the tests.
+NightWatch repairs failure-handling bugs overnight and leaves a structured **Morning Repair Report** with the exact evidence behind every result. **Omega** (`@future-agi/omega-core`) coordinates the workflow and saves checkpoints, **Tirion** proposes the fix, and **SonarQube Cloud** verifies the exact Git commit that passed the test suite.
 
-In the verified Vernacular VNC case, the original shutdown code lost the caller's interrupt flag. NightWatch proposed a fix, all **86 tests passed**, and SonarQube cleared the finding on the tested commit.
+## Key Links & Published Evidence
 
-## Project structure
-
-| Area | What it does |
+| Artifact | Link |
 | --- | --- |
-| [Core workflow](src/README.md) | Runs discovery, repair, test replay, and verification on Omega. |
-| [Repair examples](cases/README.md) | Contains the pinned VNC and UNIGE cases and their regression patches. |
-| [Live dashboard](dashboard/README.md) | Shows the job queue, Tirion proposals, test outcomes, and SonarQube evidence. |
-| [Shift and recovery scripts](scripts/) | Schedule unattended work and verify recovery after a restart. |
-| [Tests](tests/) | Exercise the repair guards and check that the dashboard displays saved evidence. |
+| **NightWatch SonarQube Cloud (main repo)** | https://sonarcloud.io/project/overview?id=failure-path-repair-nightshift_failure-path-repair |
+| **Vernacular VNC SonarQube Cloud (repaired example)** | https://sonarcloud.io/project/overview?id=failure-path-repair-nightshift_vernacular-vnc |
+| **Completed 6-hour shift log (`overnight-01`, 21,696s)** | [morning-report.md](evidence/six-hour-shift-overnight-01/morning-report.md) · [summary.json](evidence/six-hour-shift-overnight-01/summary.json) · [events.ndjson](evidence/six-hour-shift-overnight-01/events.ndjson) |
+| **Crash / restart proof (`858ec223`)** | [crash-proof.json](evidence/crash-proof-858ec223/crash-proof.json) · [events.ndjson](evidence/crash-proof-858ec223/events.ndjson) · [repair.json](evidence/crash-proof-858ec223/repair.json) |
+| **Verified VNC repair (`2f97a3fa`, 86 tests, Gate OK)** | [repair.json](evidence/verified-vnc-2f97a3fa/repair.json) · [change.patch](evidence/verified-vnc-2f97a3fa/change.patch) · [events.ndjson](evidence/verified-vnc-2f97a3fa/events.ndjson) |
+| **Verified VNC repair (`6673ebb9`, 86 tests, Gate OK)** | [repair.json](evidence/verified-vnc-6673ebb9/repair.json) · [change.patch](evidence/verified-vnc-6673ebb9/change.patch) |
+| **Verified VNC repair (`0772a693`, from `overnight-01`)** | [repair.json](evidence/verified-vnc-0772a693/repair.json) · [events.ndjson](evidence/verified-vnc-0772a693/events.ndjson) |
+| **Blocked run proof (invalid proposals rejected)** | [repair.json](evidence/blocked-run-89732909/repair.json) |
+| **Partial 7-hour shift log (`seven-hour-01`)** | [events.ndjson](evidence/seven-hour-01-partial/events.ndjson) |
+| **v2 recovery controls rehearsal (`Pause / Unplug / Resume`)** | [events.ndjson](evidence/v2-rehearsal-01/events.ndjson) |
+| **License** | [MIT License](LICENSE) |
 
-Run artifacts are saved under `runs/` and excluded from Git. The repository contains no Sonar token.
+> Raw `runs/` stays ignored by Git because it contains local checkouts and machine-specific paths. All files under `evidence/` are sanitized exports with local user paths and secrets stripped.
 
-Run `npm run test:repair` to exercise the shared workflow with local fixtures. The tests cover reusing a discovery checkpoint and blocking a failed replay, a stale scan, and a failing quality gate.
+## Architecture
 
-Run `npm test` for the full local suite. `npm run test:coverage` also writes `coverage/lcov.info` for the [NightWatch SonarQube project](https://sonarcloud.io/project/overview?id=failure-path-repair-nightshift_failure-path-repair). With the project token set in `SONAR_TOKEN`, run `npx --yes @sonar/scan@5.1.0 "-Dsonar.qualitygate.wait=true"` from the repository root to analyze the project. The VNC example uses its own separate SonarQube project.
-
-GitHub Actions runs the tests on pull requests and pushes to `main`. Add `SONAR_TOKEN` as a GitHub Actions repository secret to enable the Sonar quality gate step on `main`.
-
-## Verified VNC case
-
-The public [Vernacular VNC](https://github.com/shinyhut/vernacular-vnc) library has a `java:S2142` finding in `ClientEventHandler.stop()`: an interrupted `join()` clears the caller's interrupt flag, and the catch block fails to restore it. The upstream commit is `50a812c00aaab6f91923b93b0c6802206d5023f2`. Use JDK 17 for this repo's Groovy 3 tests.
-
-Apply [the regression patch](cases/vernacular-vnc/interrupt-regression.patch) in a separate checkout at that upstream commit with `git am`. The focused `ClientEventHandlerTest` then fails one assertion on the unchanged production code. The [repair patch](cases/vernacular-vnc/interrupt-repair.patch) is a reference output; the workflow makes its own candidate in an isolated checkout.
-
-For the verified run, the test-only commit was `71bf1b2e06b1e2d2f22e2291f1601795e7078f10`. Omega found the active Sonar issue, Tirion proposed the accepted statement, and Omega committed candidate `ce14a39b06ec5deb67abff78133d3cc865598a7f`. The regression and all 85 existing tests passed. Sonar scanned that same candidate SHA, found no active issue at the repaired catch, and returned an `OK` gate. See `runs/09fb3f5d-2b73-4da6-9a99-078a2d7b2dce/repair.json` and the [Sonar project](https://sonarcloud.io/project/overview?id=failure-path-repair-nightshift_vernacular-vnc).
-
-## Running it
-
-Install Node 22.18+, Git, Tirion, Ollama, Maven, and JDK 17. Run `npm ci`. Keep the test repo in a separate checkout and its working tree clean. Set these environment variables for the VNC case:
-
-| Variable | Value |
-| --- | --- |
-| `FPR_VNC_REPO` | Absolute path to the test-only VNC checkout |
-| `FPR_VNC_BASE_SHA` | Full SHA returned by `git rev-parse HEAD` after applying the regression patch |
-| `FPR_MAVEN_CMD` | Absolute path to `mvn.cmd` on Windows |
-| `FPR_SONAR_ORG` | `failure-path-repair-nightshift` |
-| `FPR_SONAR_PROJECT` | `failure-path-repair-nightshift_vernacular-vnc` |
-| `SONAR_TOKEN` | A Sonar token with analysis and project-read access; keep it out of Git and chat |
-
-Run `npm run repair:vnc`. The workflow scans the failing commit and requires one active S2142 finding at the pinned catch. Tirion may propose up to three statements. Every response is recorded; only the exact interruption-restoring statement may change code. Omega then commits the candidate, runs all 86 tests, scans the same commit, checks the issue disposition, and requires an `OK` gate.
-
-Each run writes `runs/<run-id>/repair.json` and `events.ndjson`. To continue a stopped or blocked run, use `npm run repair:vnc -- <run-id>`. Completed steps are reused after checking the checkout and Sonar analysis. A scanner task file is reused if an upload finished before the process stopped. A candidate commit is reconciled only when its diff contains the one approved source-line addition. A test replay may run again after a crash; no pull request is created by this milestone.
-
-With the same environment variables set, `npm run verify:restart:vnc` starts a fresh VNC run, stops it during repair, and restarts that run ID. It saves `crash-proof.json` beside the receipt. If a model response blocks the repair, the same run can be resumed after addressing the issue; `npm run verify:crash-proof -- <run-id>` checks the completed receipt and event trace against the crash evidence.
-
-The recorded restart run is `858ec223-df2d-4a13-ae4a-d0cee5d5d95c`. The process was stopped in repair, and the resumed workflow reused its Sonar discovery. One Tirion response had the right statement inside inline code; after the response parser was corrected, the same run completed. Candidate `73b6d0802981ba4bd4c97b9667daaef0f326a0af` passed all 86 tests, cleared the S2142 issue, and passed Sonar's gate on that SHA. The local `repair.json`, `events.ndjson`, and `crash-proof.json` retain the evidence; they are excluded from Git because they contain machine-specific run data. This is a verified crash/restart case, not yet a six-hour unattended run.
-
-## Unattended shifts
-
-Run `npm run night-shift -- <plan.json> <shift-id>`. A plan lists when each job becomes eligible, in seconds from the start of the shift. Jobs run one at a time, and failed tests and blocked repairs are recorded before the queue continues. The shift ends when all scheduled jobs finish.
-
-```json
-{
-  "jobs": [
-    { "id": "uncaught-interrupt", "kind": "baseline", "afterSeconds": 0, "config": "interrupt.json" },
-    { "id": "repair-interrupt", "kind": "vnc-repair", "afterSeconds": 300 }
-  ]
-}
+```mermaid
+flowchart LR
+  A["Shift Queue<br/>(night-shift.mjs)"] --> B["Omega Workflow<br/>(repair-workflow.mjs)"]
+  B --> C["1. Discover<br/>Sonar S2142 + Baseline Fail"]
+  C --> D["2. Repair<br/>Tirion Proposal (up to 3)"]
+  D --> E["Safety Guard<br/>Statement Validator"]
+  E --> F["3. Replay<br/>Regression + Full Suite"]
+  F --> G["4. Verify<br/>Sonar Gate on Exact SHA"]
+  G --> H["Morning Report<br/>(Dashboard & Markdown)"]
+  B -. "Checkpoints" .-> I["repair.json & events.ndjson"]
+  I -. "Resume without<br/>re-running done stages" .-> B
 ```
 
-Baseline configurations are resolved relative to the plan. Use configurations you control because they specify commands to run. A `vnc-repair` job uses the VNC environment variables above. Add `runId` to that job to continue an existing VNC repair. Already verified repairs are recorded as such without rerunning them.
+- **Strict commit binding:** A repair is marked `verified` only when `candidate SHA == tested SHA == Sonar analyzed SHA` and the Sonar quality gate is `OK`.
+- **Whole-shift & per-job recovery:** Individual repairs reuse completed Omega phases (`phase_reused`), and `scripts/night-shift.mjs --resume` resumes a stopped queue without duplicating completed jobs. `pause.flag` and `runner.pid` support safe-boundary pause and isolated unplug recovery from the dashboard.
+- **Honest morning handover view:** Groups each bug into one Repair Card showing the Sonar finding, baseline assertion (`Bug reproduced`), Tirion attempts, inline diff, passing tests, matching Sonar result, and `Rejected as expected` negative controls.
 
-The scheduler saves timestamps and run IDs to `runs/shift-<shift-id>/events.ndjson` and writes `summary.json` when the queue finishes. Follow the run IDs to each job’s test or repair evidence. Start each shift with a new name. If the scheduler stops, its event log shows which work finished, and a VNC repair can be resumed using its recorded run ID. The scheduler does not automatically restart the whole queue. For a six-hour demonstration, use a plan with meaningful work scheduled across the full window and keep the runner and required services available.
+## Quick Setup & Verification
 
-### Local dashboard
+Requires **Node 22.18+**, **Git**, **Tirion**, **Ollama**, **Maven**, and **JDK 17** (use **JDK 21** if running UNIGE tests).
 
-In a second terminal, run `npm run dashboard -- overnight-01` with the shift ID you want to watch. Open [the local dashboard](http://127.0.0.1:4317) to see the queue, select a job, and inspect its Omega events, Tirion proposals, test results, and Sonar gate. The page refreshes from the saved run files every few seconds. You can open it during a shift or revisit a completed run for recording.
+```powershell
+# Install and run the full local test suite (18 tests)
+npm ci
+npm test
 
-## Baseline runner and earlier fixture
+# Run preflight once before queueing live Maven/Sonar jobs
+node scripts/preflight-demo.mjs
 
-The generic baseline runner accepts a JSON configuration with `repoPath`, a full `commit`, relative `cwd`, `command`, `args`, and `timeoutMs`. Run `npm run baseline -- <config.json> <run-id>`. It saves the Omega run ID, Git SHA, exit code, timing, stdout, and stderr in `runs/<run-id>/baseline.json`. Exit `0` means the command passed; exit `1` means the command returned nonzero; exit `2` means setup or execution failed. Inspect the saved output to distinguish a test failure from a build failure.
+# Open the Morning Repair Report dashboard (isolated v2 on port 4321)
+node scripts/dashboard.mjs v2-rehearsal-01 4321
+# View any historical shift read-only:
+#   http://127.0.0.1:4321/?shift=overnight-01
+#   http://127.0.0.1:4321/?shift=seven-hour-01
+#   http://127.0.0.1:4321/?shift=e2e-vnc-20261222
+```
 
-The UNIGE example and its patches are retained only under `cases/unige/`. It demonstrates a separate exception-cause regression, not the Sonar-led VNC repair or the target product architecture.
+To recheck NightWatch's own SonarQube Cloud gate after committing and pushing:
+
+```powershell
+npm run test:coverage
+# Set $env:SONAR_TOKEN in your terminal (never commit or print it)
+npx --yes @sonar/scan@5.1.0 "-Dsonar.qualitygate.wait=true"
+```
+
+## Verified Results Summary
+
+- **Six-hour shift (`overnight-01`, 21,696s):** 8 scheduled jobs finished — 1 verified VNC repair (`0772a693`), 1 intentionally reproduced VNC bug, 3 passed checks, 3 historical UNIGE setup errors (JDK 17 vs 21 mismatch, later re-verified separately on Java 21).
+- **Crash/restart proof (`858ec223`):** Process stopped mid-`repair`; resumed run reused the `discover` checkpoint (`reusedBaseline: true`) without re-scanning, produced candidate `73b6d0802981ba4bd4c97b9667daaef0f326a0af`, passed all 86 tests, and passed the Sonar gate `OK` on the exact same SHA.
+- **Additional verified VNC repairs (`seven-hour-01`):** `2f97a3fa` (`b95a34c4…`, 86 tests, Gate `OK`) and `6673ebb9` (`8261825b…`, 86 tests, Gate `OK`). Note: `seven-hour-01` completed 4 of 8 jobs before the host stopped; its partial log is published honestly under `evidence/seven-hour-01-partial/`.
+- **Negative guard proof (`89732909`):** Three invalid Tirion proposals did not preserve caller interruption and were rejected with zero code changes committed.
+- **Recovery controls rehearsal (`v2-rehearsal-01`):** Verified `Simulate unplug` mid-job, `Pause shift` at a safe boundary, `Resume shift` reusing completed stages, HTTP `403` read-only protection for historical runs, and HTTP `409` duplicate-start prevention.
+
+## Known Limitations & Disclosure
+
+### Scope limitation (honest)
+The automated VNC repair policy currently validates **one exact statement** (`Thread.currentThread().interrupt();`) for the pinned `java:S2142` finding in `ClientEventHandler.stop()`. This provides strong safety against bad model edits, not general autonomous repair across arbitrary repositories. Extending the workflow to a case-driven multi-bug policy on a second controlled repository with independent regression tests is planned next.
+
+### Tool & Manual Intervention Disclosure
+- **Tirion (with local Ollama models):** Proposed the candidate fix statement during live repair runs (`qwen3:0.6b` and local Tirion models); every proposal was saved verbatim before validation.
+- **Omega (`@future-agi/omega-core`):** Coordinated the 4-step workflow (`discover` → `repair` → `replay` → `verify`) with checkpoint reuse and receipt tracking.
+- **AI coding assistants used for scaffolding/iteration:** Used during repository development, dashboard refinement, test authoring, and documentation cleanup (code reviewed and verified via `npm test` and live runs).
+- **Manual interventions required:**
+  1. During crash/restart run `858ec223`, Tirion returned the right statement wrapped in inline backticks; the response parser (`src/candidate-statement.mjs`) was fixed manually before the second resume succeeded.
+  2. UNIGE tests required JDK 21 while VNC Groovy 3 tests required JDK 17; `FPR_JAVA_17_HOME` / `FPR_JAVA_21_HOME` selection was added after `overnight-01` recorded those 3 setup errors.
+  3. Live Sonar scans require a user-supplied `SONAR_TOKEN` in the terminal environment; tokens are never stored in the repo or logs.

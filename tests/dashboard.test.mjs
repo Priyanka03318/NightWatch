@@ -13,10 +13,13 @@ const root = fileURLToPath(new URL('../', import.meta.url));
 test('dashboard reads a queued shift and a verified repair from saved evidence', async t => {
   const shift = `test-${randomUUID().slice(0, 8)}`;
   const runId = randomUUID();
+  const baselineId = `${shift}-failed`;
   const shiftDir = join(root, 'runs', `shift-${shift}`);
   const runDir = join(root, 'runs', runId);
+  const baselineDir = join(root, 'runs', baselineId);
   await mkdir(runDir, { recursive: true });
-  t.after(() => Promise.all([shiftDir, runDir].map(path => rm(path, { recursive: true, force: true }))));
+  await mkdir(baselineDir, { recursive: true });
+  t.after(() => Promise.all([shiftDir, runDir, baselineDir].map(path => rm(path, { recursive: true, force: true }))));
 
   const child = fork('scripts/dashboard.mjs', [shift, '0'], { cwd: root, silent: true, execArgv: [] });
   const exited = once(child, 'exit');
@@ -31,20 +34,51 @@ test('dashboard reads a queued shift and a verified repair from saved evidence',
   const at = new Date().toISOString();
   const sha = 'a'.repeat(40);
   const log = [
-    { type: 'shift_started', at, jobs: [{ id: 'repair', kind: 'vnc-repair', runId }, { id: 'next', kind: 'baseline' }] },
+    { type: 'shift_started', at, jobs: [{ id: 'repair', kind: 'vnc-repair', runId, afterSeconds: 0 },
+      { id: 'next', kind: 'baseline', afterSeconds: 30 },
+      { id: 'failed', kind: 'baseline', runId: baselineId, afterSeconds: 1 }] },
     { type: 'job_started', at, job: 'repair', runId },
     { type: 'job_finished', at, job: 'repair', status: 'verified' },
+    { type: 'job_started', at, job: 'failed', runId: baselineId },
+    { type: 'job_finished', at, job: 'failed', status: 'command_failed', investigation: {
+      status: 'repair_verified', diagnosis: 'assertion_failed', reason: 'VNC shutdown lost the interrupt flag.', repairRunId: runId } },
   ];
   await writeFile(join(shiftDir, 'events.ndjson'), log.map(entry => JSON.stringify(entry)).join('\n') + '\n');
   await writeFile(join(runDir, 'repair.json'), JSON.stringify({ status: 'verified', steps: {
     repair: { candidate: sha }, replay: { passed: 86, testedSha: sha }, verify: { gate: 'OK', sha },
   } }));
   await writeFile(join(runDir, 'tirion-attempt-1.json'), JSON.stringify({ draft: 'Thread.currentThread().interrupt();' }));
+  await writeFile(join(shiftDir, 'morning-report.json'), JSON.stringify({ shiftId: shift, totals: {
+    repairsVerified: 1, setupErrors: 0, failuresReported: 0, repairsBlocked: 0 }, jobs: [] }));
+  await writeFile(join(baselineDir, 'baseline.json'), JSON.stringify({ status: 'command_failed',
+    commit: 'b'.repeat(40), stdout: '[ERROR] Tests run: 1, Failures: 1, Errors: 0, Skipped: 0' }));
   const state = await snapshot();
   assert.equal(state.jobs[1].status, 'queued');
+  assert.equal(state.jobs[2].status, 'command_failed');
+  assert.equal(state.jobs[2].investigation.status, 'repair_verified');
+  assert.equal(state.jobs[2].linkedRepair.repair.sonar.sha, sha);
+  assert.equal(state.morning.totals.repairsVerified, 1);
+  assert.deepEqual(state.outcomes, { repairsVerified: 1, checksPassed: 0, setupErrors: 0, rejectedControls: 0 });
+  assert.ok(Array.isArray(state.repairs) && state.repairs.length >= 1);
+  assert.equal(state.controls.enabled, false);
+  assert.equal(state.controls.isHistorical, true);
+  // Historical shifts must refuse control actions.
+  const controlRes = await fetch(`${url}/api/shift/control`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ shift, action: 'pause' }),
+  });
+  assert.equal(controlRes.status, 403);
   assert.equal(state.jobs[0].repair.sonar.gate, 'OK');
   assert.equal(state.jobs[0].repair.sonar.sha, state.jobs[0].repair.replay.testedSha);
   assert.equal(state.jobs[0].attempts[0].text, 'Thread.currentThread().interrupt();');
+  const resumedAt = new Date(Date.parse(at) + 60000).toISOString();
+  const resumed = { type: 'shift_resumed', at: resumedAt, jobs: [{ id: 'next', afterSeconds: 5 }] };
+  await writeFile(join(shiftDir, 'events.ndjson'), [...log, resumed].map(entry => JSON.stringify(entry)).join('\n') + '\n');
+  const after = await snapshot();
+  assert.equal(after.resumedAt, resumedAt);
+  assert.equal(after.jobs[0].status, 'verified');
+  assert.equal(after.jobs[1].scheduledAt, new Date(Date.parse(resumedAt) + 5000).toISOString());
   assert.equal((await fetch(url)).status, 200);
   assert.equal((await fetch(`${url}/package.json`)).status, 404);
   assert.equal((await fetch(`${url}/api/shift`, { method: 'POST' })).status, 405);
