@@ -4,6 +4,8 @@ import { extractSingleStatement } from '../../src/candidate-statement.mjs';
 import { runRepairWorkflow } from '../../src/repair-workflow.mjs';
 import { execFile } from 'node:child_process';
 import { promisify } from 'node:util';
+import { existsSync } from 'node:fs';
+import { existsSync } from 'node:fs';
 import { mkdir, writeFile, readFile } from 'node:fs/promises';
 import { resolve, join } from 'node:path';
 import { randomUUID } from 'node:crypto';
@@ -76,6 +78,8 @@ async function maven(args, label, scanning = false) {
     throw error;
   }
 }
+const coverageReport = join(backend, 'target/site/jacoco/jacoco.xml');
+const coverageMavenArgs = ['-B', 'clean', 'org.jacoco:jacoco-maven-plugin:0.8.12:prepare-agent', 'test', '-Dmaven.test.failure.ignore=true', 'org.jacoco:jacoco-maven-plugin:0.8.12:report'];
 async function scan(sha, stage) {
   if (await git('rev-parse', 'HEAD') !== sha || await git('status', '--porcelain')) throw Error('Checkout changed before scan');
   const report = join(dir, stage + '-task.txt');
@@ -84,6 +88,7 @@ async function scan(sha, stage) {
     if (error.code !== 'ENOENT') throw error;
     await maven(['-B', 'compile', 'org.sonarsource.scanner.maven:sonar-maven-plugin:5.5.0.6356:sonar',
       '-Dsonar.host.url=https://sonarcloud.io', '-Dsonar.organization=' + org, '-Dsonar.projectKey=' + project,
+      '-Dsonar.coverage.jacoco.xmlReportPaths=target/site/jacoco/jacoco.xml',
       '-Dsonar.scanner.metadataFilePath=' + report], stage + '-scan', true);
     reportText = await readFile(report, 'utf8');
   }
@@ -125,6 +130,8 @@ const phases = {
     const joinIndex = lines.findIndex(s => s.trim() === 'framebufferUpdateLoop.join(1000);');
     if (joinIndex < 0 || lines[joinIndex + 2]?.trim() !== '} catch (InterruptedException ignored) {') throw Error('Pinned failure path missing');
     lineNumber = joinIndex + 3;
+    await maven(coverageMavenArgs, 'baseline-coverage');
+    if (!existsSync(coverageReport)) throw Error('JaCoCo did not produce target/site/jacoco/jacoco.xml for the baseline');
     const analysis = await scan(base, 'baseline');
     const matches = await findings(analysis);
     if (matches.length !== 1) throw Error('Expected one active S2142 finding at the pinned shutdown catch block');
@@ -182,7 +189,8 @@ const phases = {
     return saveChange(candidate);
   },
   async replay() {
-    const log = await maven(['-B','clean','test'], 'replay');
+    const log = await maven(coverageMavenArgs, 'replay');
+    if (!existsSync(coverageReport)) throw Error('JaCoCo did not produce target/site/jacoco/jacoco.xml for the repaired candidate');
     const xml = await readFile(join(backend,'target/surefire-reports/TEST-com.shinyhut.vernacular.client.ClientEventHandlerTest.xml'),'utf8');
     if (!xml.includes('name="stop preserves caller interruption while stopping the worker"') ||
         !/tests="1" errors="0" skipped="0" failures="0"/.test(xml)) throw Error('Interruption regression did not pass');
