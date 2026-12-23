@@ -1,13 +1,13 @@
 import assert from 'node:assert/strict';
 import { mkdir, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { join, resolve } from 'node:path';
 import process from 'node:process';
 import test from 'node:test';
 import { parseConfig, runTest } from '../src/baseline.ts';
 
 const valid = {
-  repoPath: 'C:/checkout',
+  repoPath: resolve('checkout'),
   commit: 'a'.repeat(40),
   cwd: '.',
   command: process.execPath,
@@ -25,7 +25,7 @@ test('baseline parser rejects unsafe or incomplete configurations', () => {
   for (const bad of [
     {},
     { ...valid, commit: 'short' },
-    { ...valid, cwd: 'C:/absolute' },
+    { ...valid, cwd: resolve('absolute') },
     { ...valid, command: '' },
     { ...valid, args: ['-e', 1] },
     { ...valid, timeoutMs: 0 },
@@ -50,8 +50,8 @@ test('baseline runner classifies pass, command failure, timeout, and Java setup 
 
   const previous17 = process.env.FPR_JAVA_17_HOME;
   const previous21 = process.env.FPR_JAVA_21_HOME;
-  process.env.FPR_JAVA_17_HOME = 'C:/missing-jdk-17';
-  process.env.FPR_JAVA_21_HOME = 'C:/missing-jdk-21';
+  process.env.FPR_JAVA_17_HOME = join(tmpdir(), 'missing-jdk-17');
+  process.env.FPR_JAVA_21_HOME = join(tmpdir(), 'missing-jdk-21');
   try {
     const setup = await runTest({ ...valid, javaMajor: 17 }, process.cwd());
     assert.equal(setup.status, 'command_failed');
@@ -84,7 +84,7 @@ test('baseline runner retries with alternate Java major on mismatch and prefligh
   });
 
   // Preflight fallback: jdk17 missing, jdk21 present
-  process.env.FPR_JAVA_17_HOME = 'C:/missing-jdk-17';
+  process.env.FPR_JAVA_17_HOME = join(tmpdir(), 'missing-jdk-17');
   process.env.FPR_JAVA_21_HOME = jdk21;
   const fallback = await runTest({ ...valid, javaMajor: 17 }, process.cwd());
   assert.equal(fallback.status, 'passed');
