@@ -90,3 +90,96 @@ test('dashboard reads a queued shift and a verified repair from saved evidence',
   });
   assert.equal(hostStatus, 403);
 });
+
+test('dashboard serves /api/shifts, repair cards with patch diffs, and enforces control guards', async t => {
+  const shift = `ctrl-${randomUUID().slice(0, 8)}`;
+  const repairId = `${shift}-vnc`;
+  const ctrlId = `${shift}-neg`;
+  const checkId = `${shift}-chk`;
+  const shiftDir = join(root, 'runs', `shift-${shift}`);
+  const repairDir = join(root, 'runs', repairId);
+  const ctrlDir = join(root, 'runs', ctrlId);
+  const checkDir = join(root, 'runs', checkId);
+  await Promise.all([shiftDir, repairDir, ctrlDir, checkDir].map(d => mkdir(d, { recursive: true })));
+  t.after(() => Promise.all([shiftDir, repairDir, ctrlDir, checkDir].map(p => rm(p, { recursive: true, force: true }))));
+
+  const at = new Date().toISOString();
+  const sha = 'c'.repeat(40);
+  await writeFile(join(shiftDir, 'control.json'), JSON.stringify({ controllable: true, isRehearsal: true, shiftId: shift }));
+  await writeFile(join(shiftDir, 'events.ndjson'), [
+    { type: 'shift_started', at, shiftId: shift, jobs: [
+      { id: 'vnc-fix', kind: 'vnc-repair', runId: repairId, afterSeconds: 0 },
+      { id: 'neg-ctrl', kind: 'negative-control', runId: ctrlId, afterSeconds: 0, isDemoControl: true },
+      { id: 'chk-ok', kind: 'baseline-check', runId: checkId, afterSeconds: 0 },
+    ] },
+    { type: 'job_started', at, job: 'vnc-fix', runId: repairId },
+    { type: 'stage_started', at, job: 'vnc-fix', runId: repairId, stage: 'repair' },
+    { type: 'job_finished', at, job: 'vnc-fix', kind: 'vnc-repair', runId: repairId, status: 'verified_rehearsal' },
+    { type: 'job_started', at, job: 'neg-ctrl', runId: ctrlId },
+    { type: 'job_finished', at, job: 'neg-ctrl', kind: 'negative-control', runId: ctrlId, status: 'rejected_as_expected', isDemoControl: true },
+    { type: 'job_started', at, job: 'chk-ok', runId: checkId },
+    { type: 'job_finished', at, job: 'chk-ok', kind: 'baseline-check', runId: checkId, status: 'passed' },
+  ].map(e => JSON.stringify(e)).join('\n') + '\n');
+  await writeFile(join(repairDir, 'repair.json'), JSON.stringify({
+    runId: repairId, status: 'verified_rehearsal', isRehearsal: true,
+    steps: {
+      discover: { sha: 'd'.repeat(40), issueKey: 'KEY1', lineNumber: 81 },
+      repair: { candidate: sha, changedFiles: ['ClientEventHandler.java'] },
+      replay: { testedSha: sha, passed: 86 },
+      verify: { sha, gate: 'OK' },
+    },
+  }));
+  await writeFile(join(repairDir, 'change.patch'), '--- a/F.java\n+++ b/F.java\n@@ -1 +1 @@\n+Thread.currentThread().interrupt();\n');
+  await writeFile(join(ctrlDir, 'control.json'), JSON.stringify({
+    status: 'rejected_as_expected',
+    steps: {
+      reproduce: { note: 'bad patch' },
+      candidate_check: { reason: 'rejected bad patch' },
+      sonar_guard: { reason: 'rejected stale sha' },
+    },
+  }));
+  await writeFile(join(checkDir, 'control.json'), JSON.stringify({ status: 'passed', steps: { verify_saved_suite: { note: 'ok' } } }));
+
+  const child = fork('scripts/dashboard.mjs', [shift, '0'], { cwd: root, silent: true, execArgv: [] });
+  const exited = once(child, 'exit');
+  t.after(async () => { if (child.connected) child.disconnect(); await exited; });
+  const [stdout] = await once(child.stdout, 'data', { signal: AbortSignal.timeout(10000) });
+  const url = stdout.toString().trim().split('Dashboard: ')[1];
+
+  const shiftsRes = await (await fetch(`${url}/api/shifts`)).json();
+  assert.ok(shiftsRes.shifts.some(s => s.id === shift && s.controllable === true));
+
+  const snap = await (await fetch(`${url}/api/shift?shift=${shift}`)).json();
+  assert.ok(snap.repairs.some(r => r.id === 'vnc-fix' && r.code?.diff?.includes('Thread.currentThread().interrupt()')));
+  assert.ok(snap.repairs.some(r => r.id === 'neg-ctrl' && r.badge === 'Rejected as expected'));
+  assert.equal(snap.controls.enabled, true);
+
+  // Invalid shift ID returns 400
+  assert.equal((await fetch(`${url}/api/shift?shift=BAD!ID`)).status, 400);
+  const badAction = await fetch(`${url}/api/shift/control`, {
+    method: 'POST', headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ shift, action: 'invalid' }),
+  });
+  assert.equal(badAction.status, 400);
+
+  // Pause writes pause.flag cleanly
+  const pauseRes = await fetch(`${url}/api/shift/control`, {
+    method: 'POST', headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ shift, action: 'pause' }),
+  });
+  assert.equal(pauseRes.status, 200);
+
+  // Unplug with no running PID returns 409
+  const unplugIdle = await fetch(`${url}/api/shift/control`, {
+    method: 'POST', headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ shift, action: 'unplug' }),
+  });
+  assert.equal(unplugIdle.status, 409);
+
+  // Duplicate start on existing shift returns 409
+  const dupStart = await fetch(`${url}/api/shift/control`, {
+    method: 'POST', headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ shift, action: 'start-rehearsal' }),
+  });
+  assert.equal(dupStart.status, 409);
+});
