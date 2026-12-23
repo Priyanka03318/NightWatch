@@ -52,6 +52,65 @@ test('runPreflight validates a clean local git repo commit and flags mismatch', 
 
   const badRes = await runPreflight({ FPR_VNC_REPO: dir, FPR_VNC_BASE_SHA: '0'.repeat(40) });
   assert.ok(badRes.blockers.some(b => b.target === 'vnc' && b.error.includes('expected pinned commit')));
+
+  // Dirty checkout blocker
+  await writeFile(join(dir, 'dirty.txt'), 'uncommitted\n');
+  const dirtyRes = await runPreflight({ FPR_VNC_REPO: dir, FPR_VNC_BASE_SHA: sha });
+  assert.ok(dirtyRes.blockers.some(b => b.target === 'vnc' && b.error.includes('uncommitted changes')));
+});
+
+test('runPreflight validates JDK release files, Maven output, Ollama, and Sonar API', async t => {
+  const tmpDir = join(root, 'runs', `tmp-pf-env-${randomUUID().slice(0, 8)}`);
+  const jdk17Dir = join(tmpDir, 'jdk17');
+  const jdk11Dir = join(tmpDir, 'jdk11');
+  await mkdir(jdk17Dir, { recursive: true });
+  await mkdir(jdk11Dir, { recursive: true });
+  t.after(() => rm(tmpDir, { recursive: true, force: true }));
+  await writeFile(jdk17Dir, 'not-used').catch(() => {});
+  await writeFile(join(jdk17Dir, 'release'), 'JAVA_VERSION="17.0.10"\n');
+  await writeFile(join(jdk11Dir, 'release'), 'JAVA_VERSION="11.0.22"\n');
+
+  const origFetch = globalThis.fetch;
+  t.after(() => { globalThis.fetch = origFetch; });
+
+  globalThis.fetch = async url => {
+    const u = String(url);
+    if (u.includes('11434/api/tags')) {
+      return new Response(JSON.stringify({ models: [{ name: 'qwen3:0.6b' }] }), { status: 200 });
+    }
+    if (u.includes('sonarcloud.io')) {
+      return new Response(JSON.stringify({ analyses: [{ revision: 'deadbeef' }] }), { status: 200 });
+    }
+    return new Response('not found', { status: 404 });
+  };
+
+  const okRes = await runPreflight({
+    FPR_JAVA_17_HOME: jdk17Dir,
+    SONAR_TOKEN: 'fake-token-for-unit-test',
+    FPR_SONAR_ORG: 'test-org',
+    FPR_SONAR_PROJECT: 'test-project',
+    TIRION_BUILD_BASE_MODEL: 'qwen3:0.6b',
+  });
+  assert.ok(okRes.checks.some(c => c.target === 'jdk17' && c.version === '17.0.10'), JSON.stringify(okRes));
+  assert.ok(okRes.checks.some(c => c.target === 'ollama' && c.model === 'qwen3:0.6b'), JSON.stringify(okRes.blockers));
+  assert.ok(okRes.checks.some(c => c.target === 'sonar' && c.latestRevision === 'deadbeef'), JSON.stringify(okRes.blockers));
+
+  globalThis.fetch = async url => {
+    const u = String(url);
+    if (u.includes('11434/api/tags')) {
+      return new Response(JSON.stringify({ models: [] }), { status: 200 });
+    }
+    return new Response('unauthorized', { status: 401 });
+  };
+  const failRes = await runPreflight({
+    FPR_JAVA_17_HOME: jdk11Dir,
+    SONAR_TOKEN: 'fake-token-for-unit-test',
+    FPR_SONAR_ORG: 'test-org',
+    TIRION_BUILD_BASE_MODEL: 'qwen3:0.6b',
+  });
+  assert.ok(failRes.blockers.some(b => b.target === 'jdk17' && b.error.includes('found 11.0.22')));
+  assert.ok(failRes.blockers.some(b => b.target === 'ollama' && b.error.includes('missing')));
+  assert.ok(failRes.blockers.some(b => b.target === 'sonar' && b.error.includes('HTTP 401')));
 });
 
 test('rebuild-morning-report writes sanitized json and markdown from saved shift data', async t => {

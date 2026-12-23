@@ -1,7 +1,7 @@
 import { execFile } from 'node:child_process';
 import { mkdir, readFile, realpath, rename, writeFile } from 'node:fs/promises';
 import { dirname, isAbsolute, join, relative, resolve, sep } from 'node:path';
-import { fileURLToPath } from 'node:url';
+import { fileURLToPath, pathToFileURL } from 'node:url';
 import { promisify } from 'node:util';
 import { withJavaMajor } from './java-runtime.mjs';
 import {
@@ -44,7 +44,7 @@ type CommandResult = {
   }>;
 };
 
-function parseConfig(raw: string): BaselineConfig {
+export function parseConfig(raw: string): BaselineConfig {
   const config = JSON.parse(raw) as Partial<BaselineConfig> | null;
   if (!config || typeof config.repoPath !== 'string' || !config.repoPath.trim()
     || typeof config.commit !== 'string' || !/^[a-f0-9]{40}$/.test(config.commit)
@@ -66,7 +66,7 @@ async function git(repoPath: string, ...args: string[]) {
   return stdout.trim();
 }
 
-async function runTest(config: BaselineConfig, cwd: string): Promise<CommandResult> {
+export async function runTest(config: BaselineConfig, cwd: string): Promise<CommandResult> {
   const startedAt = new Date().toISOString();
   const started = performance.now();
   const attempts: NonNullable<CommandResult['attempts']> = [];
@@ -157,10 +157,10 @@ async function runTest(config: BaselineConfig, cwd: string): Promise<CommandResu
         const retryMajor: 17 | 21 = testMajor === 17 ? 21 : 17;
         const retryEnv = { ...process.env };
         delete retryEnv.SONAR_TOKEN;
+        const retryStartedAt = new Date().toISOString();
+        const retryStarted = performance.now();
         try {
           const retryTestEnv = await withJavaMajor(retryEnv, retryMajor);
-          const retryStartedAt = new Date().toISOString();
-          const retryStarted = performance.now();
           const retryOutput = await execute(config.command, config.args, {
             cwd, env: retryTestEnv, timeout: config.timeoutMs, maxBuffer: 8 * 1024 * 1024,
             encoding: 'utf8', windowsHide: true,
@@ -322,9 +322,11 @@ async function main() {
   return evidence.status === 'passed' ? 0 : 1;
 }
 
-try {
-  process.exit(await main());
-} catch (error) {
-  console.error(error instanceof Error ? error.message : error);
-  process.exit(2);
+if (process.argv[1] && import.meta.url === pathToFileURL(resolve(process.argv[1])).href) {
+  try {
+    process.exit(await main());
+  } catch (error) {
+    console.error(error instanceof Error ? error.message : error);
+    process.exit(2);
+  }
 }

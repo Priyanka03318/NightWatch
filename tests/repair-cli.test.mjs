@@ -25,3 +25,21 @@ for (const name of ['vernacular-vnc', 'unige', 'commons-io']) {
     assert.match(receipt.omegaRunId, /^workflow_run_/);
   });
 }
+
+test('commons-io repair requires FPR_COMMONS_IO_REPO when Sonar env vars are set', async t => {
+  const cwd = await mkdtemp(join(tmpdir(), 'nightwatch-cli-cio-'));
+  t.after(() => rm(cwd, { recursive: true, force: true }));
+  const cli = fileURLToPath(new URL('../cases/commons-io/repair.mjs', import.meta.url));
+  const env = {
+    ...process.env,
+    SONAR_TOKEN: 'fake-token',
+    FPR_SONAR_ORG: 'test-org',
+    FPR_SONAR_PROJECT: 'test-project',
+  };
+  delete env.FPR_COMMONS_IO_REPO;
+  await assert.rejects(exec(process.execPath, [cli], { cwd, env }), error => error.code === 2);
+  const [id] = await readdir(join(cwd, 'runs'));
+  const receipt = JSON.parse(await readFile(join(cwd, 'runs', id, 'repair.json'), 'utf8'));
+  assert.equal(receipt.status, 'blocked');
+  assert.match(receipt.error, /FPR_COMMONS_IO_REPO/);
+});
