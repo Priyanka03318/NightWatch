@@ -2,12 +2,39 @@
 
 NightWatch repairs failure-handling bugs overnight and leaves a structured **Morning Repair Report** with the exact evidence behind every result. **Omega** (`@future-agi/omega-core`) coordinates the workflow and saves checkpoints, **Tirion** proposes the fix, and **SonarQube Cloud** verifies the exact Git commit that passed the test suite.
 
+[![SonarQube Cloud — NightWatch](https://img.shields.io/badge/SonarQube_Cloud-Quality_Gate_Passed-4c9a2a?logo=sonarcloud&logoColor=white)](https://sonarcloud.io/project/overview?id=failure-path-repair-nightshift_failure-path-repair)
+[![Node](https://img.shields.io/badge/Node.js-22.18%2B-339933?logo=node.js&logoColor=white)](package.json)
+[![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](LICENSE)
+
+## SonarQube Cloud Quality Gate
+
+**Project:** [NightWatch on SonarQube Cloud](https://sonarcloud.io/project/overview?id=failure-path-repair-nightshift_failure-path-repair) (`failure-path-repair-nightshift_failure-path-repair`)
+
+![NightWatch SonarQube Cloud Quality Gate Passed](docs/assets/sonarcloud-nightwatch-gate.png)
+
+*Quality gate **Passed** (all conditions met) — 75.8% coverage, 1.8% duplications, 1 open issue across 3.9k lines of code.*
+
+## Screenshots
+
+### Live Shift Dashboard
+
+**Live URL (local):** `http://127.0.0.1:4345/?shift=shift-03-live`
+
+![NightWatch v2 Live Shift Dashboard](docs/assets/dashboard-live.png)
+
+### Morning Report — Gift Boxes & Diff Reveal
+
+| Unwrapping Completed Repairs | Inside the Gift — Code Diff |
+| --- | --- |
+| ![Morning Report Gift Boxes](docs/assets/morning-report-gifts.jpg) | ![Morning Report Gift Diff Reveal](docs/assets/morning-report-gift-diff.png) |
+
 ## Key Links & Published Evidence
 
 | Artifact | Link |
 | --- | --- |
 | **NightWatch SonarQube Cloud (main repo)** | https://sonarcloud.io/project/overview?id=failure-path-repair-nightshift_failure-path-repair |
-| **Vernacular VNC SonarQube Cloud (repaired example)** | https://sonarcloud.io/project/overview?id=failure-path-repair-nightshift_vernacular-vnc |
+| **Live Shift Dashboard (local)** | `http://127.0.0.1:4345/?shift=shift-03-live` |
+| **Vernacular VNC SonarQube Cloud (repaired example, requires Sonar login)** | https://sonarcloud.io/project/overview?id=failure-path-repair-nightshift_vernacular-vnc |
 | **Completed 6-hour shift log (`overnight-01`, 21,696s)** | [morning-report.md](evidence/six-hour-shift-overnight-01/morning-report.md) · [summary.json](evidence/six-hour-shift-overnight-01/summary.json) · [events.ndjson](evidence/six-hour-shift-overnight-01/events.ndjson) |
 | **Crash / restart proof (`858ec223`)** | [crash-proof.json](evidence/crash-proof-858ec223/crash-proof.json) · [events.ndjson](evidence/crash-proof-858ec223/events.ndjson) · [repair.json](evidence/crash-proof-858ec223/repair.json) |
 | **Verified VNC repair (`2f97a3fa`, 86 tests, Gate OK)** | [repair.json](evidence/verified-vnc-2f97a3fa/repair.json) · [change.patch](evidence/verified-vnc-2f97a3fa/change.patch) · [events.ndjson](evidence/verified-vnc-2f97a3fa/events.ndjson) |
@@ -23,16 +50,47 @@ NightWatch repairs failure-handling bugs overnight and leaves a structured **Mor
 ## Architecture
 
 ```mermaid
-flowchart LR
-  A["Shift Queue<br/>(night-shift.mjs)"] --> B["Omega Workflow<br/>(repair-workflow.mjs)"]
-  B --> C["1. Discover<br/>Sonar S2142 + Baseline Fail"]
-  C --> D["2. Repair<br/>Tirion Proposal (up to 3)"]
-  D --> E["Safety Guard<br/>Statement Validator"]
-  E --> F["3. Replay<br/>Regression + Full Suite"]
-  F --> G["4. Verify<br/>Sonar Gate on Exact SHA"]
-  G --> H["Morning Report<br/>(Dashboard & Markdown)"]
-  B -. "Checkpoints" .-> I["repair.json & events.ndjson"]
-  I -. "Resume without<br/>re-running done stages" .-> B
+flowchart TB
+  subgraph CONTROL["Control Plane & Shift Orchestration"]
+    direction LR
+    UI["NightWatch v2 Dashboard<br/>Live Shift & Gift-Box Morning Report"]
+    SHIFT["Shift Queue & Scheduler<br/>scripts/night-shift.mjs"]
+    CTRL["Safe Recovery Controls<br/>pause.flag · runner.pid · 403/409 Guards"]
+    UI -->|"Pause / Unplug / Resume"| CTRL
+    CTRL --> SHIFT
+  end
+
+  subgraph ENGINE["Omega Durable Workflow (src/repair-workflow.mjs)"]
+    direction LR
+    D["1. Discover<br/>Sonar java:S2142 + Baseline Fail"]
+    R["2. Repair<br/>Tirion / Local Ollama<br/>(up to 3 attempts)"]
+    G["Safety Guard<br/>Statement & AST Validator"]
+    P["3. Replay<br/>Regression + Full Test Suite"]
+    V["4. Verify<br/>SonarQube Cloud Gate<br/>on Exact Tested Commit"]
+
+    D --> R --> G --> P --> V
+    G -. "Invalid proposal<br/>(retry / reject)" .-> R
+  end
+
+  subgraph CHECKPOINT["Durable Checkpointing & Evidence Store"]
+    direction LR
+    EVT["Append-Only Log<br/>events.ndjson"]
+    RCP["Run Receipt<br/>repair.json"]
+    PATCH["Saved Diff<br/>change.patch"]
+    BIND["Commit-Binding Proof<br/>candidate SHA == tested SHA == Sonar SHA"]
+  end
+
+  subgraph OUTPUT["Morning Handover"]
+    direction LR
+    GIFTS["Gift-Box Morning Report<br/>Unwrap Verified Repairs & Diffs"]
+    MD["Sanitized Exports<br/>morning-report.md & evidence/"]
+  end
+
+  SHIFT --> D
+  ENGINE -. "Write checkpoints<br/>after every stage" .-> CHECKPOINT
+  CHECKPOINT -. "Resume without re-running<br/>completed phases (phase_reused)" .-> ENGINE
+  V -->|"Gate OK + SHA Match"| OUTPUT
+  CHECKPOINT --> UI
 ```
 
 - **Strict commit binding:** A repair is marked `verified` only when `candidate SHA == tested SHA == Sonar analyzed SHA` and the Sonar quality gate is `OK`.
