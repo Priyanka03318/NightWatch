@@ -37,4 +37,4 @@ jobs:
       - name: SonarQube quality gate
         env:
           SONAR_TOKEN: ${{ secrets.SONAR_TOKEN }}
-        run: npx --yes @sonar/scan@5.1.0 "-Dsonar.qualitygate.wait=true"
+        run: npx --yes @sonar/scan@5.1.0 "-Dsonar.projectVersion=${{ github.sha }}" "-Dsonar.qualitygate.wait=true"
