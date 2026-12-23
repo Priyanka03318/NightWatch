@@ -472,7 +472,7 @@ async function loadShifts() {
       selectedId = undefined;
       lastPayload = '';
       history.replaceState(null, '', `?shift=${encodeURIComponent(currentShift)}`);
-      refresh();
+      void refresh();
     });
     shiftListLoaded = true;
   } catch { /* retry later */ }

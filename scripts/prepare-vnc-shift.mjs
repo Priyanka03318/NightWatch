@@ -1,6 +1,6 @@
 import { execFile } from 'node:child_process';
 import { mkdir, readFile, realpath, writeFile } from 'node:fs/promises';
-import { join, resolve } from 'node:path';
+import { basename, join, resolve, sep } from 'node:path';
 import { promisify } from 'node:util';
 import { fileURLToPath } from 'node:url';
 import { withJavaMajor } from '../src/java-runtime.mjs';
@@ -44,12 +44,22 @@ const config = {
 };
 const plan = { jobs: [{ id: 'vnc-failure-and-repair', kind: 'baseline', afterSeconds: 0,
   config: 'baseline.json', repairOnFailure: true }] };
-const dir = join(root, 'runs', 'plans', shiftId);
-await mkdir(join(root, 'runs', 'plans'), { recursive: true });
+function safeChildPath(baseDir, segment) {
+  const safe = basename(segment);
+  const baseResolved = resolve(baseDir);
+  const target = resolve(baseResolved, safe);
+  if (safe !== segment || !target.startsWith(baseResolved + sep)) {
+    throw Error('Invalid path segment.');
+  }
+  return target;
+}
+const plansRoot = resolve(root, 'runs', 'plans');
+const dir = safeChildPath(plansRoot, shiftId);
+await mkdir(plansRoot, { recursive: true });
 await mkdir(dir, { recursive: false }).catch(error => {
   if (error.code === 'EEXIST') throw Error('This shift plan already exists. Choose a new shift ID.');
   throw error;
 });
-await writeFile(join(dir, 'baseline.json'), JSON.stringify(config, null, 2) + '\n');
-await writeFile(join(dir, 'plan.json'), JSON.stringify(plan, null, 2) + '\n');
-console.log(`Preflight passed. Run: npm run night-shift -- "${join(dir, 'plan.json')}" ${shiftId}`);
+await writeFile(safeChildPath(dir, 'baseline.json'), JSON.stringify(config, null, 2) + '\n');
+await writeFile(safeChildPath(dir, 'plan.json'), JSON.stringify(plan, null, 2) + '\n');
+console.log(`Preflight passed. Run: npm run night-shift -- "${safeChildPath(dir, 'plan.json')}" ${shiftId}`);
