@@ -32,7 +32,19 @@
     </div>
   </header>
 
-  <main class="wrap">
+  <div class="app-shell wrap">
+    <aside class="sidebar" aria-label="Dashboard navigation">
+      <div class="sidebar-kicker">Shift control</div>
+      <button class="nav-item active" type="button" data-view="live" aria-pressed="true">
+        <span class="nav-icon">◈</span><span>Live shift</span>
+      </button>
+      <button class="nav-item" type="button" data-view="report" aria-pressed="false">
+        <span class="nav-icon">✦</span><span>Morning report</span>
+      </button>
+      <div class="sidebar-foot">Shift 03<br><span>10 jobs · 8 hour window</span></div>
+    </aside>
+
+  <main>
     <section class="overview" aria-labelledby="title">
       <div>
         <h1 id="title">Morning Repair Report</h1>
@@ -41,8 +53,8 @@
         <a class="recorded-shift" href="/?shift=unige-java21-verified">View fresh UNIGE Java 21 run</a>
       </div>
       <div class="shift-stats">
-        <div><strong id="elapsed">—</strong><span>Since start</span><span id="resume-elapsed" hidden></span></div>
-        <div><strong id="progress">—</strong><span>Jobs finished</span></div>
+        <div><strong id="elapsed">—</strong><span>Active shift time</span><span id="resume-elapsed" hidden></span></div>
+        <div id="progress-stat"><strong id="progress">—</strong><span>Jobs finished</span></div>
       </div>
     </section>
 
@@ -55,7 +67,7 @@
         <button id="btn-start" type="button" class="btn btn-primary" hidden>Start rehearsal</button>
         <button id="btn-pause" type="button" class="btn btn-amber" disabled>Pause shift</button>
         <button id="btn-resume" type="button" class="btn btn-green" disabled>Resume shift</button>
-        <button id="btn-unplug" type="button" class="btn btn-danger" disabled>Simulate unplug</button>
+        <button id="btn-unplug" type="button" class="btn btn-danger" hidden disabled>Simulate unplug</button>
       </div>
       <div id="recovery-banner" class="recovery-banner" hidden></div>
     </section>
@@ -107,7 +119,31 @@
       <div id="evidence" class="evidence"></div>
       <details id="timeline-panel"><summary>Omega event log</summary><ol id="timeline"></ol></details>
     </section>
+
+    <section id="report-view" class="report-view" aria-labelledby="report-view-title" hidden>
+      <div class="report-hero">
+        <div>
+          <p class="eyebrow">Shift handoff</p>
+          <h1 id="report-view-title">Morning report</h1>
+          <p id="report-subtitle">A calm readout of the overnight queue, ready for the morning team.</p>
+        </div>
+        <div class="report-stamp"><span>SHIFT 03</span><strong id="report-status">IN PROGRESS</strong></div>
+      </div>
+      <div id="report-summary" class="report-summary"></div>
+      <div class="report-columns">
+        <section class="report-notes" aria-labelledby="report-notes-title">
+          <h2 id="report-notes-title">The useful bits</h2>
+          <div id="report-notes-list"></div>
+        </section>
+        <section class="report-jobs" aria-labelledby="report-jobs-title">
+          <div class="section-head"><h2 id="report-jobs-title">A sleigh full of updates</h2><p>Open a gift to see what’s inside.</p></div>
+          <div id="report-job-list"></div>
+          <div id="report-gift-detail" class="gift-detail" aria-live="polite" hidden></div>
+        </section>
+      </div>
+    </section>
   </main>
+  </div>
 
   <footer class="wrap footer">
     <span>NightWatch v2 · Read-only historical evidence preserved · Port 4319 untouched</span>

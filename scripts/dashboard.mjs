@@ -106,6 +106,10 @@ async function repairCode(dir, receipt) {
 async function details(job) {
   if (typeof job.runId !== 'string' || !safeId.test(job.runId)) return {};
   const dir = join(root, 'runs', job.runId);
+  if (job.kind === 'webgoat-task') {
+    const task = await json(join(dir, 'webgoat.json'));
+    return task ? { webgoat: { task: task.task, test: task.test, proposal: task.proposal, testResult: task.testResult, live: (await read(join(dir, 'tirion-live.log'))).slice(-8000) } } : {};
+  }
   if (job.kind === 'negative-control' || job.kind === 'baseline-check') {
     const ctrl = await json(join(dir, 'control.json'));
     const trace = await events(join(dir, 'events.ndjson'));
@@ -210,7 +214,7 @@ function buildRepairCards(jobs) {
         badge: isVerified ? (r.isRehearsal ? 'Verified (rehearsal checkpoint)' : 'Verified') :
           r?.status === 'blocked' ? 'Blocked / Unresolved' : job.status === 'running' ? 'In progress' : 'Queued',
         tone: isVerified ? 'good' : r?.status === 'blocked' ? 'bad' : job.status === 'running' ? 'active' : 'neutral',
-        title: 'Vernacular VNC — Lost Interrupt Flag in ClientEventHandler.stop()',
+        title: r?.isRehearsal ? `${job.id.replaceAll('-', ' ')} — saved VNC evidence` : 'Vernacular VNC — Lost Interrupt Flag in ClientEventHandler.stop()',
         isDemoControl: false,
         isRehearsal: Boolean(r?.isRehearsal),
         sourceEvidenceRunId: r?.sourceEvidenceRunId ?? null,
@@ -362,6 +366,19 @@ async function snapshot(shiftId) {
   const meta = await json(join(dir, 'control.json'));
   const runner = await readRunnerState(dir);
   const pauseFlag = existsSync(join(dir, 'pause.flag'));
+  let activeMs = 0;
+  let activeSince = null;
+  for (const event of trace) {
+    if (event.type === 'shift_started' || event.type === 'shift_resumed') {
+      if (activeSince !== null) activeMs += Math.max(0, Date.parse(event.at) - activeSince);
+      activeSince = Date.parse(event.at);
+    } else if (['shift_paused', 'unplug_simulated', 'shift_finished'].includes(event.type) && activeSince !== null) {
+      activeMs += Math.max(0, Date.parse(event.at) - activeSince);
+      activeSince = null;
+    }
+  }
+  const observedMs = Date.now();
+  if (activeSince !== null) activeMs += Math.max(0, observedMs - activeSince);
 
   const jobs = await Promise.all((start?.jobs ?? []).map(async job => {
     const started = trace.find(event => event.type === 'job_started' && event.job === job.id);
@@ -474,7 +491,7 @@ async function snapshot(shiftId) {
     isHistorical: !isControllable,
     isRehearsal: Boolean(meta?.isRehearsal),
     isRunning: runner.isRunning,
-    isPaused: !runner.isRunning && (Boolean(paused) && (!resumed || Date.parse(paused.at) > Date.parse(resumed.at))) || pauseFlag,
+    isPaused: !runner.isRunning && (pauseFlag || Boolean(paused) && (!resumed || Date.parse(paused.at) > Date.parse(resumed.at))),
     pauseRequested: pauseFlag,
     isFinished: Boolean(end),
     runnerPid: runner.runnerPid,
@@ -488,6 +505,8 @@ async function snapshot(shiftId) {
     completedAfterRecovery,
     reason: !isControllable ? 'Historical run — recovery controls are disabled (read-only).' :
       end ? 'Shift completed — recovery controls are no longer active.' : null,
+    targetDurationSeconds: Number.isInteger(meta?.targetDurationSeconds) ? meta.targetDurationSeconds : null,
+    displayName: meta?.displayName ?? null,
   };
 
   return {
@@ -495,13 +514,15 @@ async function snapshot(shiftId) {
     startedAt: start?.at,
     resumedAt: resumed?.at,
     finishedAt: end?.at,
+    activeMs,
+    activeClockRunning: Boolean(activeSince !== null && runner.isRunning && !end),
     jobs,
     repairs: buildRepairCards(jobs),
     outcomes,
     recovery,
     morning,
     controls,
-    observedAt: new Date().toISOString(),
+    observedAt: new Date(observedMs).toISOString(),
   };
 }
 
@@ -592,8 +613,8 @@ async function handleControl(body) {
       return { code: 409, payload: { error: 'Runner is already active (duplicate start prevented).' } };
     }
     await rm(join(dir, 'pause.flag'), { force: true });
-    const script = meta.isRehearsal ? 'scripts/demo-rehearsal-runner.mjs' : 'scripts/night-shift.mjs';
-    const args = meta.isRehearsal
+    const script = meta.runnerType === 'webgoat' ? 'scripts/webgoat-shift.mjs' : meta.isRehearsal ? 'scripts/demo-rehearsal-runner.mjs' : 'scripts/night-shift.mjs';
+    const args = meta.runnerType === 'webgoat' ? [join(root, script), '--resume'] : meta.isRehearsal
       ? [join(root, script), shiftId, '--resume']
       : [join(root, script), join(dir, 'plan.json'), shiftId, '--resume'];
     const child = spawn(process.execPath, args, {

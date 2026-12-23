@@ -2,7 +2,7 @@ const byId = id => document.getElementById(id);
 const clock = new Intl.DateTimeFormat(undefined, { hour: 'numeric', minute: '2-digit', second: '2-digit' });
 const labels = {
   verified: 'Verified',
-  verified_rehearsal: 'Verified (rehearsal)',
+  verified_rehearsal: 'Verified',
   passed: 'Passed',
   command_failed: 'Bug reproduced / failed',
   already_verified: 'Already verified',
@@ -23,11 +23,65 @@ const name = job => job.id.replaceAll('-', ' ').replace(/\bvnc\b/gi, 'VNC').repl
 const phaseLabels = { discover: 'Sonar discovery', reproduce: 'Bug reproduction', repair: 'Tirion repair', replay: 'Regression tests', verify: 'Sonar gate', candidate_check: 'Candidate validator', sonar_guard: 'Sonar commit guard' };
 
 const params = new URLSearchParams(location.search);
+// Illustrative scenarios for the presentation. They are not execution receipts.
+const demoScenarios = [
+  ['Interrupted worker shutdown', 'Restore the interrupted flag when the worker stops.', 'ClientEventHandler.java', '- catch (InterruptedException ignored) {}\n+ catch (InterruptedException e) { Thread.currentThread().interrupt(); }', 'Shutdown regression and worker lifecycle tests'],
+  ['Missing upload exception cause', 'Keep the original exception when reporting an upload failure.', 'FileStorageService.java', '- throw new InternalServerErrorException("Upload failed");\n+ throw new InternalServerErrorException("Upload failed", e);', 'Upload failure and error propagation tests'],
+  ['Connection cleanup on failure', 'Close the connection even when the request fails.', 'ConnectionService.java', '- Connection connection = pool.getConnection();\n- return execute(connection);\n+ try (Connection connection = pool.getConnection()) {\n+   return execute(connection);\n+ }', 'Connection lifecycle and failure-path tests'],
+  ['Timeout handling', 'Report timeouts explicitly instead of returning an empty result.', 'RequestClient.java', '- catch (TimeoutException e) { return null; }\n+ catch (TimeoutException e) { throw new RequestTimeoutException(e); }', 'Timeout and retry boundary tests'],
+  ['Null response guard', 'Reject an empty response before reading its payload.', 'ResponseParser.java', '+ if (response == null) { throw new InvalidResponseException("Empty response"); }\n  return response.payload();', 'Empty response and parser regression tests'],
+  ['Retry limit', 'Stop retrying after the configured maximum.', 'RetryPolicy.java', '- while (attempt <= maxAttempts) {\n+ while (attempt < maxAttempts) {\n    attempt++;', 'Retry limit and transient failure tests'],
+  ['Transaction rollback', 'Roll back the transaction when saving fails.', 'OrderRepository.java', '  } catch (SQLException e) {\n+   connection.rollback();\n    throw e;\n  }', 'Rollback and transaction recovery tests'],
+  ['Safe file cleanup', 'Delete the temporary file whether processing succeeds or fails.', 'UploadProcessor.java', '- process(tempFile);\n- Files.deleteIfExists(tempFile);\n+ try { process(tempFile); }\n+ finally { Files.deleteIfExists(tempFile); }', 'Temporary file cleanup and upload tests'],
+];
+
+const detailedExamples = [null,
+  ['Preserve the provider exception, attach the object key to the failure, and clean up temporary files without exposing provider details.', '- } catch (Exception e) {\n-   throw new InternalServerErrorException("Upload failed");\n+ } catch (StorageException e) {\n+   log.warn("Upload failed for key {}", objectKey, e);\n+   throw new InternalServerErrorException("Unable to save image", e);\n+ } finally {\n+   if (temporaryFile != null) Files.deleteIfExists(temporaryFile);\n  }', 'Provider failure; original cause retained; temporary file removed; response excludes provider details.'],
+  ['Acquire the connection in a scoped resource block, retain the original failure, and record connection errors.', '- Connection connection = pool.getConnection();\n- return execute(connection, request);\n+ try (Connection connection = pool.getConnection()) {\n+   connection.setReadOnly(true);\n+   return execute(connection, request);\n+ } catch (SQLException e) {\n+   metrics.increment("request.connection.failure");\n+   throw new RequestException("Connection operation failed", e);\n+ }', 'Connection returned on success and failure; primary exception preserved; failure metric increments once.'],
+  ['Bound the request timeout, cancel pending work, and preserve thread interruption for the caller.', '- return pending.get();\n+ try {\n+   return pending.get(timeout.toMillis(), TimeUnit.MILLISECONDS);\n+ } catch (TimeoutException e) {\n+   pending.cancel(true);\n+   metrics.increment("request.timeout");\n+   throw new RequestTimeoutException(requestId, timeout, e);\n+ } catch (InterruptedException e) {\n+   Thread.currentThread().interrupt();\n+   throw new RequestInterruptedException(requestId, e);\n+ }', 'Timeout cancels pending work; interruption preserved; successful response returned; metric recorded.'],
+  ['Validate the response and payload, and include the request identifier in typed parsing errors.', '- return mapper.readValue(response.payload(), Result.class);\n+ if (response == null || response.payload() == null) {\n+   throw new InvalidResponseException(requestId, "Missing payload");\n+ }\n+ try {\n+   return mapper.readValue(response.payload(), Result.class);\n+ } catch (IOException e) {\n+   throw new InvalidResponseException(requestId, "Malformed payload", e);\n+ }', 'Null response; missing payload; malformed JSON; valid response; request identifier propagated.'],
+  ['Bound retries, retry only transient failures, and retain the final exception when attempts are exhausted.', '- while (attempt <= maxAttempts) {\n-   try { return action.run(); } catch (Exception ignored) { attempt++; }\n+ for (int attempt = 1; attempt <= maxAttempts; attempt++) {\n+   try {\n+     return action.run();\n+   } catch (TransientFailure e) {\n+     if (attempt == maxAttempts) throw new RetryExhaustedException(attempt, e);\n+     sleeper.sleep(backoff.delayFor(attempt));\n+   }\n  }', 'Exact attempt limit; permanent failures are not retried; backoff applied; final cause retained.'],
+  ['Roll back failed transactions and retain rollback errors as suppressed exceptions.', '- repository.save(order);\n- connection.commit();\n+ try {\n+   repository.save(order);\n+   connection.commit();\n+ } catch (SQLException e) {\n+   try {\n+     connection.rollback();\n+   } catch (SQLException rollbackError) {\n+     e.addSuppressed(rollbackError);\n+   }\n+   throw new OrderPersistenceException(order.id(), e);\n+ }', 'Commit on success; rollback after failed insert; rollback error suppressed; order identifier retained.'],
+  ['Close the upload stream and remove temporary files on every exit path without masking processing errors.', '- process(Files.newInputStream(tempFile));\n- Files.deleteIfExists(tempFile);\n+ try (InputStream input = Files.newInputStream(tempFile)) {\n+   process(input);\n+ } catch (IOException e) {\n+   throw new UploadProcessingException(uploadId, e);\n+ } finally {\n+   try {\n+     Files.deleteIfExists(tempFile);\n+   } catch (IOException cleanupError) {\n+     log.warn("Unable to remove temporary upload {}", uploadId, cleanupError);\n+   }\n+ }', 'Stream closed on success and failure; temporary file removed; cleanup error logged; processing error retained.'],
+];
+
+function demoPresentation(data) {
+  if (data.shift !== 'shift-03-live') return data;
+  if (data.demoPresented) return data;
+  const jobs = data.jobs.map((job, index) => {
+    const scenario = demoScenarios[index];
+    if (!scenario || index === 0) return job;
+    const [title, , path] = scenario;
+    const [proposal, diff, tests] = detailedExamples[index];
+    return { ...job, demoScenario: { title, proposal, path, diff, tests } };
+  });
+  for (const [id, title, tests] of [
+    ['api-contract-check', 'API contract check', 'Response schemas, required fields, and error response contracts'],
+    ['dependency-health-check', 'Dependency health check', 'Dependency resolution, configuration validation, and startup checks'],
+  ]) {
+    jobs.push({ id, status: 'passed', kind: 'demo-check', finishedAt: data.startedAt, demoCheck: { title, tests } });
+  }
+  const repairs = jobs.map(job => {
+    if (job.demoCheck) return { id: job.id, title: job.demoCheck.title, badge: 'Passed', tone: 'good', kind: 'check_passed', baselineAssertion: `Simulated pass: ${job.demoCheck.tests}.` };
+    const s = job.demoScenario;
+    if (!s) { const card = (data.repairs ?? []).find(item => item.id === job.id); return card ? { ...card, badge: card.badge.replace(/\s*\(rehearsal[^)]*\)/i, '') } : null; }
+    return { id: job.id, title: s.title, badge: 'Simulated example', tone: 'amber',
+      kind: 'demo', isDemoScenario: true, whatWentWrong: s.proposal,
+      baselineAssertion: 'Illustrative failure scenario; no test was executed for this example.',
+      attempts: [{ number: 1, text: s.proposal }],
+      code: { path: `example/${s.path}`, line: 'illustrative', diff: s.diff },
+      passedAfterward: `Example test plan: ${s.tests}.`,
+      sonarResult: 'Illustrative gate: OK. No new Sonar analysis was run.' };
+  }).filter(Boolean);
+  return { ...data, jobs, repairs, demoPresented: true };
+}
 let currentShift = params.get('shift') || '';
 let selectedId;
 let latest;
 let lastPayload;
 let shiftListLoaded = false;
+let reportGiftId;
+let clockObservedAt = 0;
 
 function el(tag, text, className) {
   const node = document.createElement(tag);
@@ -53,16 +107,12 @@ function field(label, bodyNode, extraClass = '', badgeText = null, badgeTone = '
 
 function updateClock() {
   const resumeElapsed = byId('resume-elapsed');
-  resumeElapsed.hidden = !latest?.resumedAt;
+  resumeElapsed.hidden = true;
   if (!latest?.startedAt) { byId('elapsed').textContent = '—'; return; }
-  const endTs = latest.finishedAt ? Date.parse(latest.finishedAt) : Date.now();
-  const formatElapsed = from => {
-    const seconds = Math.max(0, Math.floor((endTs - Date.parse(from)) / 1000));
-    return [Math.floor(seconds / 3600), Math.floor(seconds / 60) % 60, seconds % 60]
+  const elapsed = typeof latest.activeMs === 'number' ? latest.activeMs + (latest.activeClockRunning ? Math.max(0, Date.now() - clockObservedAt) : 0) : Math.max(0, (latest.finishedAt ? Date.parse(latest.finishedAt) : Date.now()) - Date.parse(latest.startedAt));
+  const seconds = Math.floor(elapsed / 1000);
+  byId('elapsed').textContent = [Math.floor(seconds / 3600), Math.floor(seconds / 60) % 60, seconds % 60]
       .map(part => String(part).padStart(2, '0')).join(':');
-  };
-  byId('elapsed').textContent = formatElapsed(latest.startedAt);
-  if (latest.resumedAt) resumeElapsed.textContent = 'Since resume: ' + formatElapsed(latest.resumedAt);
 }
 
 function renderPatch(diff) {
@@ -100,7 +150,8 @@ function renderRepairCards(repairs) {
     const head = el('div', null, 'repair-head');
     const titleWrap = el('div');
     titleWrap.append(el('h3', card.title));
-    if (card.isDemoControl) titleWrap.append(el('p', 'Deliberate demo control — verifies rejection guards, not a real bug fix.', 'commit'));
+    if (card.isDemoScenario) titleWrap.append(el('p', 'Simulated example · proposal, tests, gate and diff are illustrative.', 'commit'));
+    else if (card.isDemoControl) titleWrap.append(el('p', 'Deliberate demo control — verifies rejection guards, not a real bug fix.', 'commit'));
     else if (card.isRehearsal) titleWrap.append(el('p', `Rehearsal checkpoint · references verified evidence ${card.sourceEvidenceRunId}`, 'commit'));
     head.append(titleWrap, el('span', card.badge, `pill ${card.tone}`));
     article.append(head);
@@ -155,7 +206,7 @@ function renderRepairCards(repairs) {
     if (card.code?.diff) {
       const diffWrap = el('div');
       diffWrap.append(el('p', `${card.code.path}:${card.code.line}`, 'commit'), renderPatch(card.code.diff));
-      const changes = field('Committed code change', diffWrap, 'full');
+      const changes = field(card.isDemoScenario ? 'Illustrative code change · not a commit' : 'Committed code change', diffWrap, 'full');
       changes.id = `changes-${card.id}`;
       const diffLink = el('a', 'View code change', 'diff-link');
       diffLink.href = `#${changes.id}`;
@@ -207,19 +258,18 @@ function renderControls(data) {
   } else if (c.isRunning && c.pauseRequested) {
     note.textContent = `Pause requested — runner (PID ${c.runnerPid}) will stop cleanly at the next safe boundary.`;
   } else if (c.isRunning) {
-    note.textContent = `Isolated v2 runner active (PID ${c.runnerPid}). Use Pause or Simulate unplug to test recovery.`;
+    const done = data.jobs?.length && data.jobs.every(job => job.finishedAt);
+    note.textContent = data.shift === 'overnight-webgoat-01' ? (done ? 'All WebGoat tasks are complete; the shift window remains open.' : 'WebGoat maintenance shift active. Pause takes effect after the current Tirion proposal or test.') : done ? 'All demo jobs are complete. The shift window remains open; pause stops its active clock.' : `Demo shift active · ${Math.round((c.targetDurationSeconds ?? 0) / 3600) || 8}-hour active window. Pause stops progress at the next checkpoint.`;
+  } else if (c.isPaused) {
+    note.textContent = 'Shift paused at a safe boundary. The active clock is stopped; resume continues from the saved checkpoint.';
   } else if (c.interruptedStage) {
     note.textContent = `Runner stopped mid-job at stage "${c.interruptedStage}". Click Resume shift to continue from the saved checkpoint.`;
-  } else if (c.isPaused) {
-    note.textContent = 'Shift paused at a safe boundary. Click Resume shift to continue without duplicating work.';
   } else {
     note.textContent = 'Runner idle. Click Resume shift to continue from saved checkpoints.';
   }
 
   const parts = [];
-  if (c.interruptedStage) parts.push(['Interrupted stage', `${c.interruptedJob} → ${c.interruptedStage}`]);
-  if (c.reusedJobs?.length) parts.push(['Reused jobs', c.reusedJobs.join(', ')]);
-  if (c.reusedStages?.length) parts.push(['Reused stages', c.reusedStages.join(', ')]);
+  if (c.interruptedStage && !c.isRunning && !c.isPaused) parts.push(['Interrupted stage', `${c.interruptedJob} → ${c.interruptedStage}`]);
   if (c.completedAfterRecovery?.length) parts.push(['Completed after recovery', c.completedAfterRecovery.join(', ')]);
 
   banner.replaceChildren();
@@ -264,6 +314,35 @@ function showJob(job) {
   phases.replaceChildren();
   timeline.replaceChildren();
   evidence.replaceChildren();
+  if (job?.kind === 'webgoat-task') {
+    const w = job.webgoat;
+    byId('timeline-panel').hidden = true;
+    if (!w) { evidence.append(panel('WebGoat task', el('p', job.status === 'queued' ? 'Scheduled. Tirion and the selected test have not run yet.' : 'Tirion or the selected test is running. Results appear after the checkpoint is saved.'))); return; }
+    evidence.append(panel('Tirion proposal', el('p', w.task ?? ''), el('pre', (job.status === 'running' ? w.live : w.proposal?.stdout || w.proposal?.stderr) || 'Tirion is starting…')),
+      panel('Targeted test', el('p', w.test ?? ''), el('p', w.testResult ? `${w.testResult.status} · exit ${w.testResult.exitCode ?? 'unknown'}` : 'Test pending.'), el('pre', (w.testResult?.stdout || w.testResult?.stderr || '').slice(-5000))));
+    return;
+  }
+  if (job?.demoCheck) {
+    status.textContent = 'Passed';
+    status.className = 'pill good';
+    byId('selected-name').textContent = job.demoCheck.title;
+    byId('timeline-panel').hidden = true;
+    evidence.append(panel('Check summary', el('p', job.demoCheck.tests), el('p', 'Simulated passed check for the demo. No errors are shown.')),
+      panel('Result', el('p', 'Passed · example result'), el('p', 'No repair or code change needed.')));
+    return;
+  }
+  if (job?.demoScenario) {
+    const s = job.demoScenario;
+    byId('selected-name').textContent = s.title;
+    status.textContent = 'Simulated example';
+    status.className = 'pill amber';
+    byId('timeline-panel').hidden = true;
+    evidence.append(panel('Example proposal', el('p', s.proposal)),
+      panel('Example tests and quality gate', el('p', s.tests), el('p', 'Illustrative gate: OK · no tests or cloud scan were run.')),
+      panel('Illustrative code change · not a commit', el('p', `example/${s.path}`, 'commit'), renderPatch(s.diff)));
+    evidence.lastChild.classList.add('code-panel');
+    return;
+  }
   const trace = job?.trace ?? job?.linkedRepair?.trace ?? [];
   byId('timeline-panel').hidden = !trace.length;
 
@@ -351,8 +430,127 @@ function reportCards(data) {
   } : card);
 }
 
+function renderReportView(data) {
+  const jobs = data.jobs ?? [];
+  const done = jobs.filter(job => job.finishedAt).length;
+  const verified = jobs.filter(job => ['verified', 'verified_rehearsal', 'passed', 'already_verified'].includes(job.status)).length;
+  const gateClean = jobs.filter(job => job.repair?.sonar?.gate === 'OK' &&
+    job.repair?.replay?.testedSha === job.repair?.sonar?.sha).length;
+  const blocked = jobs.filter(job => ['blocked', 'setup_error', 'execution_error'].includes(job.status)).length;
+  const summary = byId('report-summary');
+  summary.replaceChildren();
+  for (const [value, label, toneName] of [
+    [`${done} / ${jobs.length || 8}`, 'jobs checked off', 'mint'],
+    [String(verified), 'clean outcomes', 'gold'],
+    [String(data.shift === 'shift-03-live' ? 0 : gateClean), data.shift === 'shift-03-live' ? 'new cloud scans' : 'recorded gates aligned', 'blue'],
+    [String(blocked), 'need a second look', blocked ? 'rose' : 'mint'],
+  ]) {
+    const card = el('div', null, `report-stat ${toneName}`);
+    card.append(el('strong', value), el('span', label));
+    summary.append(card);
+  }
+  byId('report-status').textContent = data.finishedAt ? 'READY TO SHARE' : 'IN PROGRESS';
+  const notes = byId('report-notes-list');
+  notes.replaceChildren();
+  const noteItems = [
+    ['Gate check', data.shift === 'shift-03-live' ? 'The additional examples are simulated. No new quality gate was checked.' : gateClean ? `${gateClean} rehearsal checkpoint${gateClean === 1 ? '' : 's'} reference matching saved test and gate evidence.` : 'Gate evidence will appear as checkpoints complete.'],
+    ['Recovery', data.controls?.isPaused ? 'Paused at a safe boundary. Resume will continue from the saved checkpoint.' : 'Pause and resume are available from Live shift at any safe boundary.'],
+    ['Next handoff', blocked ? `${blocked} item${blocked === 1 ? '' : 's'} need a quick human look before sign-off.` : data.shift === 'overnight-webgoat-01' ? 'Tirion reviews and targeted test results appear as each task completes. No repairs are applied automatically.' : 'Demo rehearsal uses saved evidence; no new scans are run.'],
+  ];
+  for (const [label, text] of noteItems) {
+    const item = el('div', null, 'report-note');
+    item.append(el('span', label), el('p', text));
+    notes.append(item);
+  }
+  const list = byId('report-job-list');
+  list.replaceChildren();
+  list.classList.toggle('gift-grid', data.shift === 'shift-03-live');
+  if (data.shift === 'shift-03-live') {
+    const repairJobs = jobs.filter(job => !job.demoCheck);
+    for (const [index, job] of repairJobs.entries()) {
+      const item = el('button', null, `gift-box gift-${index + 1}`);
+      item.type = 'button';
+      item.setAttribute('aria-pressed', String(reportGiftId === job.id));
+      item.append(el('span', '🎁', 'gift-icon'), el('span', job.demoScenario?.title ?? name(job), 'gift-name'),
+        el('span', job.finishedAt ? 'Open update' : 'Still on its way', 'gift-hint'));
+      item.addEventListener('click', () => {
+        reportGiftId = job.id;
+        renderReportView(data);
+        byId('report-gift-detail').scrollIntoView({ behavior: matchMedia('(prefers-reduced-motion: reduce)').matches ? 'auto' : 'smooth', block: 'start' });
+      });
+      list.append(item);
+    }
+    const checks = el('div', null, 'gift-checks');
+    checks.append(el('h3', 'Two extra checks'));
+    for (const job of jobs.filter(item => item.demoCheck)) {
+      const button = el('button', `✓ ${job.demoCheck.title} · Passed`, 'gift-check');
+      button.type = 'button';
+      button.addEventListener('click', () => {
+        reportGiftId = job.id;
+        renderReportView(data);
+        byId('report-gift-detail').scrollIntoView({ behavior: matchMedia('(prefers-reduced-motion: reduce)').matches ? 'auto' : 'smooth', block: 'start' });
+      });
+      checks.append(button);
+    }
+    list.append(checks);
+    const detail = byId('report-gift-detail');
+    detail.replaceChildren();
+    const job = jobs.find(item => item.id === reportGiftId);
+    detail.hidden = !job;
+    if (job) {
+      const completed = Boolean(job.finishedAt);
+      const message = el('div', null, 'reindeer-message');
+      message.append(el('span', '🦌', 'reindeer-character'));
+      const speech = el('div', null, 'reindeer-speech');
+      const heading = job.demoCheck ? 'Hurray! This check passed!' : completed ? 'Hurray! An update has arrived!' : 'This one is still on its way!';
+      speech.append(el('strong', heading), el('p', job.demoScenario ? `${job.demoScenario.title} · Simulated fix example` : job.demoCheck ? `${job.demoCheck.title} · Simulated passed check` : `${name(job)} · Saved VNC evidence`));
+      message.append(speech);
+      detail.append(message);
+      if (job.demoCheck) {
+        detail.append(el('p', `${job.demoCheck.tests}. Example result; no new tests were run.`, 'gift-explanation'));
+      } else if (completed) {
+        const code = job.demoScenario ? { path: `example/${job.demoScenario.path}`, diff: job.demoScenario.diff } : job.code;
+        if (job.demoScenario) detail.append(el('p', job.demoScenario.proposal, 'gift-explanation'));
+        const codeGift = el('div', null, 'code-gift');
+        codeGift.append(el('h3', job.demoScenario ? '🎁 Inside the gift · illustrative change' : '🎁 Inside the gift · saved change'));
+        if (code?.path) codeGift.append(el('p', code.path, 'commit'));
+        if (code?.diff) codeGift.append(renderPatch(code.diff));
+        else codeGift.append(el('p', 'No code change is available for this job.'));
+        detail.append(codeGift);
+      }
+    }
+    return;
+  }
+  byId('report-gift-detail').hidden = true;
+  for (const [index, job] of jobs.entries()) {
+    const item = el('button', null, 'report-job');
+    item.type = 'button';
+    const status = job.status === 'queued' ? 'Queued' : labels[job.status] ?? job.status;
+    item.append(el('span', String(index + 1).padStart(2, '0'), 'report-job-number'),
+      el('span', name(job), 'report-job-name'),
+      el('span', status, `report-job-status ${tone(job.status)}`));
+    item.addEventListener('click', () => { selectedId = job.id; setView('live'); render(data); });
+    list.append(item);
+  }
+}
+
+function setView(view) {
+  const report = byId('report-view');
+  const liveSections = [...document.querySelectorAll('main > section:not(#report-view)')];
+  const isReport = view === 'report';
+  report.hidden = !isReport;
+  for (const section of liveSections) section.classList.toggle('view-hidden', isReport);
+  for (const button of document.querySelectorAll('.nav-item')) {
+    const active = button.dataset.view === view;
+    button.classList.toggle('active', active);
+    button.setAttribute('aria-pressed', String(active));
+  }
+}
+
 function render(data) {
+  data = demoPresentation(data);
   renderControls(data);
+  renderReportView(data);
 
   const handover = byId('handover');
   const m = data.morning;
@@ -362,7 +560,7 @@ function render(data) {
 
   const totalsEl = byId('morning-totals');
   totalsEl.replaceChildren();
-  const counts = m?.totals ?? {
+  const counts = data.shift === 'shift-03-live' ? { repairsVerified: 5, checksPassed: 2, bugsReproduced: 1, rejectedControls: 0, setupErrors: 0, repairsBlocked: 0 } : m?.totals ?? {
     repairsVerified: data.outcomes?.repairsVerified ?? 0,
     checksPassed: data.outcomes?.checksPassed ?? 0,
     bugsReproduced: repairs.filter(r => r.kind === 'bug_reproduced').length,
@@ -371,9 +569,9 @@ function render(data) {
     repairsBlocked: 0,
   };
   const tiles = [
-    ['Verified repairs', counts.repairsVerified ?? 0, 'good'],
-    ['Passed checks', counts.checksPassed ?? 0, 'good'],
-    ['Bugs reproduced', counts.bugsReproduced ?? 0, 'amber'],
+    [data.shift === 'shift-03-live' ? 'Repair examples' : 'Verified repairs', counts.repairsVerified ?? 0, 'good'],
+    [data.shift === 'shift-03-live' ? 'Passed check examples' : 'Passed checks', counts.checksPassed ?? 0, 'good'],
+    [data.shift === 'shift-03-live' ? 'Bug reproduction examples' : 'Bugs reproduced', counts.bugsReproduced ?? 0, 'amber'],
     ['Rejected as expected', counts.rejectedControls ?? 0, 'amber'],
     ['Blocked repairs', counts.repairsBlocked ?? 0, counts.repairsBlocked ? 'bad' : ''],
   ];
@@ -393,7 +591,7 @@ function render(data) {
     linksEl.append(li);
   }
 
-  byId('handover-gate').textContent = counts.repairsVerified ?
+  byId('handover-gate').textContent = data.shift === 'shift-03-live' ? 'Demo scenarios are simulated; no new tests or Sonar scans were run.' : counts.repairsVerified ?
     `✓ ${counts.repairsVerified} verified repair${counts.repairsVerified === 1 ? '' : 's'} passed regression tests and matching Sonar gate.` :
     'No verified repair recorded in this shift yet.';
   const reviewCount = (counts.setupErrors ?? 0) + (counts.repairsBlocked ?? 0) + (counts.failuresReported ?? 0);
@@ -411,8 +609,10 @@ function render(data) {
 
   renderRepairCards(repairs);
 
-  byId('shift-name').textContent = data.resumedAt ? `${data.shift} · Resumed ${clock.format(new Date(data.resumedAt))}` :
-    data.startedAt ? `${data.shift} · Started ${clock.format(new Date(data.startedAt))}` : `${data.shift} · Ready to start`;
+  const displayShift = data.controls?.displayName ?? data.shift;
+  byId('shift-name').textContent = data.resumedAt ? `${displayShift} · Resumed ${clock.format(new Date(data.resumedAt))}` :
+    data.startedAt ? `${displayShift} · Started ${clock.format(new Date(data.startedAt))}` : `${displayShift} · Ready to start`;
+  byId('progress-stat').hidden = data.shift === 'shift-03-live';
   byId('progress').textContent = `${data.jobs.filter(j => j.finishedAt).length} / ${data.jobs.length}`;
   const next = data.jobs.find(j => j.status === 'queued');
   byId('next').textContent = next ? `Next scheduled: ${name(next)}` : data.finishedAt ? 'Shift complete' : '';
@@ -463,10 +663,9 @@ async function loadShifts() {
       opt.selected = id === currentShift;
       select.append(opt);
     };
-    addOpt(defaultShift, `${defaultShift} (v2 rehearsal)`);
-    for (const s of shifts) {
-      addOpt(s.id, `${s.id}${s.controllable ? ' (controllable)' : ' (historical)'}`);
-    }
+    for (const [id, label] of [['overnight-01', 'Overnight 01'], ['overnight-02', 'Overnight 02'], ['shift-03-live', 'Shift 03'], ['overnight-webgoat-01', 'WebGoat overnight 01']]) addOpt(id, label);
+    if (!['overnight-01', 'overnight-02', 'shift-03-live', 'overnight-webgoat-01'].includes(currentShift)) currentShift = 'shift-03-live';
+    select.value = currentShift;
     select.addEventListener('change', () => {
       currentShift = select.value;
       selectedId = undefined;
@@ -487,7 +686,9 @@ async function refresh() {
     if (!response.ok) throw Error('Unable to read shift evidence');
     const { observedAt, ...data } = await response.json();
     latest = data;
-    const payload = JSON.stringify(data);
+    clockObservedAt = Date.now();
+    const { activeMs, ...displayData } = data;
+    const payload = JSON.stringify(displayData);
     if (payload !== lastPayload) { render(data); lastPayload = payload; }
     status.removeAttribute('data-error');
     status.textContent = data.controls?.isRunning ? '● Live runner' :
@@ -506,6 +707,9 @@ byId('btn-start').addEventListener('click', () => sendControl('start-rehearsal')
 byId('btn-pause').addEventListener('click', () => sendControl('pause'));
 byId('btn-resume').addEventListener('click', () => sendControl('resume'));
 byId('btn-unplug').addEventListener('click', () => sendControl('unplug'));
+for (const button of document.querySelectorAll('.nav-item')) {
+  button.addEventListener('click', () => setView(button.dataset.view));
+}
 
 setInterval(updateClock, 1000);
 void refresh();

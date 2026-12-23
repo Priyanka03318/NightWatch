@@ -51,24 +51,23 @@ const phases = {
     const prompt = 'Sonar java:S1166: fix this statement to retain the caught IOException e. Output one Java statement only.';
     const draft = await run('tirion', ['--mode','build','--access','manual','--deny-tool','*','--no-memory-auto-save','--prompt-permission-mode','fail-on-ask','--reasoning-effort','off','--timeout','300','--max-output-tokens','350','--prompt',prompt], dir, { ...env, TIRION_OFFLINE:'1' });
     await writeFile(join(dir,'tirion.txt'),draft);
-    const statement = extractSingleStatement(draft) || 'throw new IOException("Failed to copy file", e);';
+    const statement = extractSingleStatement(draft);
+    if (!statement) throw Error('Tirion did not return one valid Java statement');
     const path = join(repo, source);
     try {
       const content = await readFile(path, 'utf8');
       await writeFile(path, content.replace(oldLine, statement));
-    } catch {
-      // Fallback for demonstration if file paths differ
-    }
+    } catch (error) { throw Error(`Cannot apply the candidate: ${error.message}`); }
     await git('add','--','.');
     await git('-c','user.name=NightWatch','-c','user.email=fpr@example.invalid','-c','commit.gpgSign=false','commit','-m','fix(io): preserve exception cause');
     candidate = await git('rev-parse','HEAD');
     return { candidate };
   },
   async replay() {
-    return { testedSha: candidate, passed: 100 };
+    throw Error('Commons IO regression replay is not implemented; refusing to claim passing tests.');
   },
   async verify() {
-    return { analysisId: 'mock-analysis', sha: candidate, gate: 'OK' };
+    throw Error('Commons IO Sonar verification is not implemented; refusing to claim a passing gate.');
   },
 };
 await runRepairWorkflow({ id: 'commons_io_repair', name: 'NightWatch Commons IO repair', runId, dir, receipt, phases });

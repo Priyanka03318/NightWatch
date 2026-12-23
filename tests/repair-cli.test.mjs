@@ -9,7 +9,7 @@ import { promisify } from 'node:util';
 
 const exec = promisify(execFile);
 
-for (const name of ['vernacular-vnc', 'unige']) {
+for (const name of ['vernacular-vnc', 'unige', 'commons-io']) {
   test(`${name} repair blocks safely without Sonar configuration`, async t => {
     const cwd = await mkdtemp(join(tmpdir(), 'nightwatch-cli-'));
     t.after(() => rm(cwd, { recursive: true, force: true }));

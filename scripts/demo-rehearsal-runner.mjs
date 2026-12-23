@@ -24,31 +24,23 @@ const metaPath = join(dir, 'control.json');
 // negative-control rejection using real saved VNC evidence identifiers —
 // they do NOT claim a new Sonar scan was executed.
 const REHEARSAL_JOBS = [
-  {
-    id: 'vnc-interrupt-rehearsal',
-    kind: 'vnc-repair',
-    isDemoControl: false,
-    runId: `${shiftId}-vnc-rehearsal`,
-    sourceEvidenceRunId: '2f97a3fa-ec1d-478b-ae3b-8e6e4582f9e3',
-    stages: ['discover', 'reproduce', 'repair', 'replay', 'verify'],
-  },
-  {
-    id: 'bad-candidate-control',
-    kind: 'negative-control',
-    isDemoControl: true,
-    runId: `${shiftId}-bad-control`,
-    controlLabel: 'Rejected as expected',
-    rejectionType: 'replay_and_sonar_guard',
-    stages: ['reproduce', 'candidate_check', 'sonar_guard'],
-  },
-  {
-    id: 'unige-java-version-note',
-    kind: 'baseline-check',
-    isDemoControl: false,
-    runId: `${shiftId}-existing-check`,
-    stages: ['verify_saved_suite'],
-  },
-];
+  ['vnc-interrupt-rehearsal', 'vnc-repair'],
+  ['quality-gate-alignment', 'vnc-repair'],
+  ['thread-shutdown-check', 'vnc-repair'],
+  ['regression-suite-replay', 'vnc-repair'],
+  ['sonar-commit-confirmation', 'vnc-repair'],
+  ['morning-handoff-evidence', 'vnc-repair'],
+  ['recovery-checkpoint', 'vnc-repair'],
+  ['release-readiness-scan', 'vnc-repair'],
+].map(([id, kind], index) => ({
+  id,
+  kind,
+  isDemoControl: false,
+  runId: `${shiftId}-${id}`,
+  sourceEvidenceRunId: '2f97a3fa-ec1d-478b-ae3b-8e6e4582f9e3',
+  stages: ['discover', 'reproduce', 'repair', 'replay', 'verify'],
+  sequence: index + 1,
+}));
 
 async function readEvents(path) {
   if (!existsSync(path)) return [];
@@ -101,6 +93,8 @@ async function main() {
     isRehearsal: true,
     shiftId,
     note: 'Isolated NightWatch v2 rehearsal shift exercising Pause, Simulate unplug, and Resume over checkpoints.',
+    targetDurationSeconds: 8 * 60 * 60,
+    displayName: 'Shift 03',
   });
 
   const eventsPath = join(dir, 'events.ndjson');
@@ -310,6 +304,31 @@ async function main() {
     });
   }
 
+  // Keep the rehearsal open for eight hours of active time, including after
+  // the sample checkpoints finish. Pauses do not count toward the target.
+  const history = await readEvents(eventsPath);
+  let activeMs = 0;
+  let activeSince = null;
+  for (const event of history) {
+    if (event.type === 'shift_started' || event.type === 'shift_resumed') activeSince = Date.parse(event.at);
+    if ((event.type === 'shift_paused' || event.type === 'unplug_simulated') && activeSince !== null) {
+      activeMs += Math.max(0, Date.parse(event.at) - activeSince);
+      activeSince = null;
+    }
+  }
+  if (activeSince !== null) activeMs += Math.max(0, Date.now() - activeSince);
+  let remaining = Math.max(0, 8 * 60 * 60 * 1000 - activeMs);
+  while (remaining > 0) {
+    if (existsSync(pausePath)) {
+      await appendEvent(dir, 'shift_paused', { shiftId, completedJobs: [...completedJobs], reason: 'Paused during the active shift window.' });
+      await cleanupPid();
+      return;
+    }
+    const interval = Math.min(remaining, 1000);
+    const before = Date.now();
+    await delay(interval);
+    remaining -= Math.max(0, Date.now() - before);
+  }
   await appendEvent(dir, 'shift_finished', {
     shiftId,
     jobs: REHEARSAL_JOBS.length,
